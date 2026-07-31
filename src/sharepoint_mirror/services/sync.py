@@ -678,8 +678,7 @@ class SyncService:
         """
         docs = Document.get_all(include_deleted=False)
         doc_refs = [
-            (doc.id, doc.sharepoint_drive_id, doc.sharepoint_item_id, doc.name)
-            for doc in docs
+            (doc.id, doc.sharepoint_drive_id, doc.sharepoint_item_id, doc.name) for doc in docs
         ]
 
         sync_run = SyncRun.create(sync_type="metadata")

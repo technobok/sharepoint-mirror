@@ -61,7 +61,12 @@ class DocumentMetadata:
         ).fetchall()
         result: dict[str, list[str]] = {}
         for name, value in rows:
-            result.setdefault(name, []).append(value)
+            # field_value is nullable: set_for_document stores NULL for a column
+            # the document has no value for. Those carry no information, and
+            # passing one through would render as the string "None".
+            if value is None:
+                continue
+            result.setdefault(str(name), []).append(str(value))
         return result
 
     @staticmethod
@@ -77,4 +82,4 @@ class DocumentMetadata:
         rows = db.execute(
             "SELECT DISTINCT field_name FROM document_metadata ORDER BY field_name"
         ).fetchall()
-        return [row[0] for row in rows]
+        return [str(row[0]) for row in rows]

@@ -277,16 +277,21 @@ def register_cli_commands(app: Flask) -> None:
     def list_fields_command(library: str | None, include_hidden: bool) -> None:
         """List custom metadata fields defined on SharePoint document libraries."""
         from sharepoint_mirror.services import SharePointClient
+        from sharepoint_mirror.services.sharepoint import Drive
 
         try:
             client = SharePointClient()
             library_name = library or current_app.config.get("SHAREPOINT_LIBRARY_NAME", "")
 
+            drives: list[Drive]
             if library_name:
                 drive = client.get_drive_by_name(library_name)
-                if not drive:
+                if drive is None:
                     click.echo(f"Library not found: {library_name}", err=True)
-                    sys.exit(1)
+                    # `raise SystemExit` rather than sys.exit(): identical at
+                    # runtime, but the type checker can see that it terminates
+                    # the branch, so `drive` narrows below.
+                    raise SystemExit(1)
                 drives = [drive]
             else:
                 drives = client.get_drives()
@@ -342,9 +347,9 @@ def register_cli_commands(app: Flask) -> None:
             if library:
                 drives = {d.name: d for d in Drive.get_all()}
                 drive = drives.get(library)
-                if not drive:
+                if drive is None:
                     click.echo(f"Library not found: {library}", err=True)
-                    sys.exit(1)
+                    raise SystemExit(1)  # see the note in list-fields
                 docs = [d for d in docs if d.sharepoint_drive_id == drive.id]
 
             if not docs:

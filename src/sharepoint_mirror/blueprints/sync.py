@@ -141,7 +141,9 @@ def refresh_metadata() -> str | Response:
         flash("No documents to process.", "warning")
         return redirect(url_for("sync.index"))
 
-    app = current_app._get_current_object()
+    # current_app is a LocalProxy at runtime, but is typed as Flask; unwrapping
+    # it is the documented way to get the real app for use in another thread.
+    app = current_app._get_current_object()  # ty: ignore[unresolved-attribute]
 
     def run_refresh() -> None:
         with app.app_context():

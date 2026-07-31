@@ -34,6 +34,9 @@ ENV/
 
 # Instance data (runtime)
 instance/sharepoint_mirror.sqlite3
+# SQLite WAL sidecars, created whenever the database is opened
+instance/sharepoint_mirror.sqlite3-shm
+instance/sharepoint_mirror.sqlite3-wal
 instance/blobs/
 instance/config.ini
 
