@@ -31,6 +31,9 @@ SITE_PATH = /sites/Documents
 # Metadata refresh interval in seconds (default 1800, 0 = disabled)
 # Worker refreshes listItem.fields for all documents on this interval.
 # METADATA_REFRESH_INTERVAL = 1800
+# Days to keep the content of a deleted document before its blob is released
+# (default 30, 0 = purge as soon as the next daily purge runs, -1 = never purge)
+# PURGE_DELETED_AFTER_DAYS = 30
 # Download timeout in seconds
 DOWNLOAD_TIMEOUT = 300
 # Maximum file size in MB (files larger than this will be skipped)

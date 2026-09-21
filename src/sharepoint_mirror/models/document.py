@@ -6,6 +6,14 @@ from datetime import UTC, datetime
 from sharepoint_mirror.db import get_db, transaction
 from sharepoint_mirror.models.file_blob import FileBlob
 
+# Column list shared by every SELECT, in the order from_row() expects.
+_COLUMNS = (
+    "id, sharepoint_item_id, sharepoint_drive_id, name, path, "
+    "mime_type, file_size, web_url, created_by, last_modified_by, "
+    "sharepoint_created_at, sharepoint_modified_at, quickxor_hash, "
+    "file_blob_id, is_deleted, synced_at, created_at, updated_at, deleted_at"
+)
+
 
 @dataclass
 class Document:
@@ -29,6 +37,7 @@ class Document:
     synced_at: str
     created_at: str
     updated_at: str
+    deleted_at: str | None = None
 
     @classmethod
     def from_row(cls, row: tuple) -> Document:
@@ -52,6 +61,7 @@ class Document:
             synced_at=row[15],
             created_at=row[16],
             updated_at=row[17],
+            deleted_at=row[18],
         )
 
     @classmethod
@@ -60,11 +70,8 @@ class Document:
         db = get_db()
         cursor = db.cursor()
         cursor.execute(
-            """
-            SELECT id, sharepoint_item_id, sharepoint_drive_id, name, path,
-                   mime_type, file_size, web_url, created_by, last_modified_by,
-                   sharepoint_created_at, sharepoint_modified_at, quickxor_hash,
-                   file_blob_id, is_deleted, synced_at, created_at, updated_at
+            f"""
+            SELECT {_COLUMNS}
             FROM document WHERE id = ?
             """,
             (doc_id,),
@@ -78,11 +85,8 @@ class Document:
         db = get_db()
         cursor = db.cursor()
         cursor.execute(
-            """
-            SELECT id, sharepoint_item_id, sharepoint_drive_id, name, path,
-                   mime_type, file_size, web_url, created_by, last_modified_by,
-                   sharepoint_created_at, sharepoint_modified_at, quickxor_hash,
-                   file_blob_id, is_deleted, synced_at, created_at, updated_at
+            f"""
+            SELECT {_COLUMNS}
             FROM document WHERE sharepoint_item_id = ? AND sharepoint_drive_id = ?
             """,
             (sharepoint_item_id, sharepoint_drive_id),
@@ -204,6 +208,9 @@ class Document:
         if is_deleted is not None:
             updates.append("is_deleted = ?")
             params.append(1 if is_deleted else 0)
+            # Deletion time is derived from the flag so every caller records it.
+            updates.append("deleted_at = ?")
+            params.append(now if is_deleted else None)
 
         updates.append("synced_at = ?")
         params.append(now)
@@ -221,14 +228,61 @@ class Document:
         return self.get_by_id(self.id)  # type: ignore
 
     def soft_delete(self) -> Document:
-        """Mark document as deleted."""
+        """Mark document as deleted, recording the deletion time."""
         return self.update(is_deleted=True)
+
+    def restore(self) -> Document:
+        """Clear the deleted flag after a document reappears in SharePoint.
+
+        Callers that also re-download content should instead pass
+        is_deleted=False to update(), so the document only becomes active once
+        its content is in place.
+        """
+        return self.update(is_deleted=False)
+
+    def clear_blob(self) -> Document:
+        """Unlink the blob without deleting the document (used by purge)."""
+        now = datetime.now(UTC).isoformat()
+        with transaction() as cursor:
+            cursor.execute(
+                "UPDATE document SET file_blob_id = NULL, updated_at = ? WHERE id = ?",
+                (now, self.id),
+            )
+        return self.get_by_id(self.id)  # type: ignore
+
+    @classmethod
+    def get_purgeable(cls, cutoff: str) -> list[Document]:
+        """Get soft-deleted documents that still hold a blob and are past the cutoff."""
+        db = get_db()
+        cursor = db.cursor()
+        cursor.execute(
+            f"""
+            SELECT {_COLUMNS}
+            FROM document
+            WHERE is_deleted = 1
+              AND file_blob_id IS NOT NULL
+              AND deleted_at IS NOT NULL
+              AND deleted_at < ?
+            ORDER BY deleted_at
+            """,
+            (cutoff,),
+        )
+        return [cls.from_row(row) for row in cursor.fetchall()]
 
     def get_blob(self) -> FileBlob | None:
         """Get the associated file blob."""
         if self.file_blob_id is None:
             return None
         return FileBlob.get_by_id(self.file_blob_id)
+
+    @staticmethod
+    def _deleted_filter(include_deleted: bool, deleted_only: bool) -> str:
+        """Build the is_deleted predicate shared by listing and counting."""
+        if deleted_only:
+            return "is_deleted = 1"
+        if include_deleted:
+            return ""
+        return "is_deleted = 0"
 
     @classmethod
     def get_all(
@@ -237,37 +291,31 @@ class Document:
         search: str | None = None,
         limit: int | None = None,
         offset: int = 0,
+        deleted_only: bool = False,
     ) -> list[Document]:
-        """Get all documents with optional filtering."""
+        """Get all documents with optional filtering.
+
+        deleted_only returns just soft-deleted documents, newest deletion first.
+        """
         db = get_db()
         cursor = db.cursor()
 
+        conditions: list[str] = []
+        params: list = []
+
         if search:
             search_pattern = f"%{search}%"
-            query = """
-                SELECT id, sharepoint_item_id, sharepoint_drive_id, name, path,
-                       mime_type, file_size, web_url, created_by, last_modified_by,
-                       sharepoint_created_at, sharepoint_modified_at, quickxor_hash,
-                       file_blob_id, is_deleted, synced_at, created_at, updated_at
-                FROM document
-                WHERE (name LIKE ? OR path LIKE ?)
-            """
-            params: list = [search_pattern, search_pattern]
-            if not include_deleted:
-                query += " AND is_deleted = 0"
-            query += " ORDER BY path"
-        else:
-            query = """
-                SELECT id, sharepoint_item_id, sharepoint_drive_id, name, path,
-                       mime_type, file_size, web_url, created_by, last_modified_by,
-                       sharepoint_created_at, sharepoint_modified_at, quickxor_hash,
-                       file_blob_id, is_deleted, synced_at, created_at, updated_at
-                FROM document
-            """
-            params = []
-            if not include_deleted:
-                query += " WHERE is_deleted = 0"
-            query += " ORDER BY path"
+            conditions.append("(name LIKE ? OR path LIKE ?)")
+            params.extend([search_pattern, search_pattern])
+
+        deleted_filter = cls._deleted_filter(include_deleted, deleted_only)
+        if deleted_filter:
+            conditions.append(deleted_filter)
+
+        query = f"SELECT {_COLUMNS} FROM document"
+        if conditions:
+            query += " WHERE " + " AND ".join(conditions)
+        query += " ORDER BY deleted_at DESC, path" if deleted_only else " ORDER BY path"
 
         if limit:
             query += " LIMIT ? OFFSET ?"
@@ -277,23 +325,33 @@ class Document:
         return [cls.from_row(row) for row in cursor.fetchall()]
 
     @classmethod
-    def count_all(cls, include_deleted: bool = False, search: str | None = None) -> int:
+    def count_all(
+        cls,
+        include_deleted: bool = False,
+        search: str | None = None,
+        deleted_only: bool = False,
+    ) -> int:
         """Count total number of documents."""
         db = get_db()
         cursor = db.cursor()
 
+        conditions: list[str] = []
+        params: list = []
+
         if search:
             search_pattern = f"%{search}%"
-            query = "SELECT COUNT(*) FROM document WHERE (name LIKE ? OR path LIKE ?)"
-            params: list = [search_pattern, search_pattern]
-            if not include_deleted:
-                query += " AND is_deleted = 0"
-            cursor.execute(query, params)
-        elif include_deleted:
-            cursor.execute("SELECT COUNT(*) FROM document")
-        else:
-            cursor.execute("SELECT COUNT(*) FROM document WHERE is_deleted = 0")
+            conditions.append("(name LIKE ? OR path LIKE ?)")
+            params.extend([search_pattern, search_pattern])
 
+        deleted_filter = cls._deleted_filter(include_deleted, deleted_only)
+        if deleted_filter:
+            conditions.append(deleted_filter)
+
+        query = "SELECT COUNT(*) FROM document"
+        if conditions:
+            query += " WHERE " + " AND ".join(conditions)
+
+        cursor.execute(query, params)
         row = cursor.fetchone()
         assert row is not None
         return int(row[0])
@@ -316,11 +374,8 @@ class Document:
         """Get all documents for a specific drive."""
         db = get_db()
         cursor = db.cursor()
-        query = """
-            SELECT id, sharepoint_item_id, sharepoint_drive_id, name, path,
-                   mime_type, file_size, web_url, created_by, last_modified_by,
-                   sharepoint_created_at, sharepoint_modified_at, quickxor_hash,
-                   file_blob_id, is_deleted, synced_at, created_at, updated_at
+        query = f"""
+            SELECT {_COLUMNS}
             FROM document WHERE sharepoint_drive_id = ?
         """
         if not include_deleted:

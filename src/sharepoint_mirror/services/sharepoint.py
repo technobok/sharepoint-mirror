@@ -38,6 +38,18 @@ class Drive:
     web_url: str | None
 
 
+class DeltaTokenExpired(Exception):
+    """Graph rejected a delta link and requires a full re-enumeration.
+
+    Raised when Graph answers a delta query with 410 Gone (resyncRequired),
+    which happens when a delta link is too old or the drive was rebuilt.
+    """
+
+
+class ItemNotFound(Exception):
+    """Graph reported 404 for an item, meaning it no longer exists."""
+
+
 class SharePointClient:
     """Client for Microsoft Graph API SharePoint operations."""
 
@@ -171,13 +183,25 @@ class SharePointClient:
         items: list[DriveItem] = []
         new_delta_link: str = ""
         while url:
-            response = self._request("GET", url)
+            try:
+                response = self._request("GET", url)
+            except httpx.HTTPStatusError as e:
+                # 410 Gone / resyncRequired: the delta link is no longer usable
+                # and the caller must re-enumerate from scratch.
+                if e.response.status_code == 410:
+                    raise DeltaTokenExpired(
+                        f"Delta link expired for drive {drive_id}, full re-enumeration required"
+                    ) from e
+                raise
             data = response.json()
 
             for item in data.get("value", []):
-                # Delta responses can include items without a name
-                # (e.g. deleted items, root folder entries) — skip them.
-                if "name" not in item:
+                # Deleted items carry the deleted facet and no name — Graph
+                # returns only id/deleted/parentReference for them, so they
+                # must be parsed leniently rather than skipped.
+                if "name" not in item and "deleted" not in item:
+                    # Nameless non-deletions (e.g. root folder entries) carry
+                    # nothing actionable.
                     continue
                 items.append(self._parse_drive_item(item, drive_id))
 
@@ -194,6 +218,10 @@ class SharePointClient:
         # Check if deleted
         is_deleted = "deleted" in item
 
+        # Deleted items are returned with only id/deleted/parentReference, so
+        # name and path may be absent. The sync matches them by item id.
+        name = item.get("name", "")
+
         # Get path from parentReference
         parent_ref = item.get("parentReference", {})
         parent_path = parent_ref.get("path", "")
@@ -203,7 +231,7 @@ class SharePointClient:
         if not parent_path:
             parent_path = "/"
 
-        full_path = f"{parent_path}/{item['name']}".replace("//", "/")
+        full_path = f"{parent_path}/{name}".replace("//", "/") if name else parent_path
 
         # Get created/modified by
         created_by = None
@@ -223,7 +251,7 @@ class SharePointClient:
 
         return DriveItem(
             id=item["id"],
-            name=item["name"],
+            name=name,
             path=full_path,
             is_folder="folder" in item,
             size=item.get("size"),
@@ -239,14 +267,35 @@ class SharePointClient:
         )
 
     def get_item_fields(self, drive_id: str, item_id: str) -> dict[str, Any]:
-        """Fetch listItem.fields for a drive item."""
+        """Fetch listItem.fields for a drive item.
+
+        Raises ItemNotFound if Graph reports 404, which means the item no
+        longer exists in SharePoint.
+        """
         url = (
             f"{self.GRAPH_BASE_URL}/drives/{drive_id}/items/{item_id}"
             "?$expand=listItem($expand=fields)"
         )
-        response = self._request("GET", url)
+        try:
+            response = self._request("GET", url)
+        except httpx.HTTPStatusError as e:
+            if e.response.status_code == 404:
+                raise ItemNotFound(f"Item {item_id} not found in drive {drive_id}") from e
+            raise
         data = response.json()
         return data.get("listItem", {}).get("fields", {})
+
+    def drive_exists(self, drive_id: str) -> bool:
+        """Check whether a drive is still reachable.
+
+        Used as a guard before treating per-item 404s as deletions: a removed
+        or inaccessible library must never mass-delete its documents.
+        """
+        try:
+            self._request("GET", f"{self.GRAPH_BASE_URL}/drives/{drive_id}")
+        except httpx.HTTPStatusError:
+            return False
+        return True
 
     def get_library_columns(self, drive_id: str) -> list[dict]:
         """Get column definitions for a document library."""

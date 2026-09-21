@@ -1,4 +1,4 @@
-.PHONY: help sync install init-db migrate-db run rundev check clean docker-up docker-down list-fields refresh-metadata
+.PHONY: help sync install init-db migrate-db run rundev check clean docker-up docker-down list-fields refresh-metadata purge-deleted
 
 SHELL := /bin/bash
 VENV_DIR := .venv
@@ -27,6 +27,7 @@ help:
 	@echo "list        - List synced documents"
 	@echo "list-fields - List SharePoint library column definitions"
 	@echo "refresh-metadata - Re-fetch custom metadata for all synced documents"
+	@echo "purge-deleted - Release blobs of documents deleted past the retention window"
 
 sync:
 	@echo "--- Syncing dependencies ---"
@@ -77,6 +78,10 @@ list-fields:
 refresh-metadata:
 	@echo "--- Refreshing custom metadata for all documents ---"
 	@$(FLASK) --app wsgi refresh-metadata
+
+purge-deleted:
+	@echo "--- Purging blobs of long-deleted documents ---"
+	@$(FLASK) --app wsgi purge-deleted
 
 check:
 	@echo "--- Running code quality checks ---"

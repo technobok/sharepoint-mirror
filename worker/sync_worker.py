@@ -57,11 +57,16 @@ def run() -> None:
 
     metadata_interval: int = app.config.get("METADATA_REFRESH_INTERVAL", 1800)
     last_metadata_refresh = 0.0
+    purge_after_days: int = app.config.get("PURGE_DELETED_AFTER_DAYS", 30)
+    purge_interval = 86400.0
+    last_purge = 0.0
 
     log.info(
-        "Sync worker started (interval=%ds, metadata_refresh_interval=%ds)",
+        "Sync worker started (interval=%ds, metadata_refresh_interval=%ds, "
+        "purge_deleted_after_days=%d)",
         interval,
         metadata_interval,
+        purge_after_days,
     )
 
     while _running:
@@ -92,11 +97,29 @@ def run() -> None:
                             log.info("Starting periodic metadata refresh")
                             meta_run = service.run_metadata_refresh()
                             log.info(
-                                "Metadata refresh completed: %d modified, %d errors",
+                                "Metadata refresh completed: %d modified, %d removed, %d errors",
                                 meta_run.files_modified,
+                                meta_run.files_removed,
                                 meta_run.files_skipped,
                             )
                             last_metadata_refresh = time.monotonic()
+
+                    # Reclaim blobs of long-deleted documents, once a day
+                    if (
+                        purge_after_days >= 0
+                        and (time.monotonic() - last_purge) >= purge_interval
+                    ):
+                        from sharepoint_mirror.services.purge import purge_deleted
+
+                        purge_stats = purge_deleted()
+                        if purge_stats.documents:
+                            log.info(
+                                "Purged %d deleted document(s): %d blob(s), %.1f MB freed",
+                                purge_stats.documents,
+                                purge_stats.blobs_deleted,
+                                purge_stats.bytes_freed / (1024 * 1024),
+                            )
+                        last_purge = time.monotonic()
             except Exception:
                 log.exception("Error in sync worker loop")
 

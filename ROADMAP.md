@@ -93,6 +93,18 @@
 
 ## Notes & Decisions
 
+### 2026-09-21
+- Graph returns deleted driveItems with only id + deleted facet and no name; the delta parser
+  previously skipped nameless entries, so deletions never reached the database
+- Deletion detection has two paths: the delta feed (fast) and a 404 during the metadata refresh
+  (backstop for token resets and downtime), guarded so an unreachable library cannot mass-delete
+- Restored documents are revived in place; they cannot be re-created because
+  (sharepoint_item_id, sharepoint_drive_id) is unique
+- Blobs of deleted documents are released after PURGE_DELETED_AFTER_DAYS (default 30); the
+  document row is kept as a tombstone
+- schema.sql is applied on every startup, so it must contain no statement that fails against a
+  pre-migration database (hence no index on a newly added column)
+
 ### 2026-01-28
 - Using browser's built-in PDF viewer via iframe instead of pdf.js for simplicity
 - Delta query approach using Microsoft Graph API for efficient incremental syncs

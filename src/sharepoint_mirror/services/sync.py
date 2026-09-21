@@ -19,11 +19,13 @@ from sharepoint_mirror.models import (
 )
 from sharepoint_mirror.quickxorhash import quickxorhash
 from sharepoint_mirror.services.sharepoint import (
-    Drive as SharePointDrive,
+    DeltaTokenExpired,
+    DriveItem,
+    ItemNotFound,
+    SharePointClient,
 )
 from sharepoint_mirror.services.sharepoint import (
-    DriveItem,
-    SharePointClient,
+    Drive as SharePointDrive,
 )
 from sharepoint_mirror.services.storage import StorageService
 
@@ -311,7 +313,16 @@ class SyncService:
         delta_link = delta_token.delta_link if delta_token else None
 
         # Get changes from SharePoint
-        items, new_delta_link = self.sharepoint.get_drive_items_delta(drive_id, delta_link)
+        try:
+            items, new_delta_link = self.sharepoint.get_drive_items_delta(drive_id, delta_link)
+        except DeltaTokenExpired:
+            # The stored delta link is no longer usable; start over from a full
+            # enumeration. Graph only returns live items in that case, so any
+            # deletions missed in the gap are caught by the metadata refresh.
+            logger.warning("Delta token expired for drive %s, re-enumerating", drive.name)
+            if not dry_run:
+                DeltaToken.delete_by_drive_id(drive_id)
+            items, new_delta_link = self.sharepoint.get_drive_items_delta(drive_id, None)
 
         logger.info(f"Received {len(items)} items from delta query")
 
@@ -401,8 +412,19 @@ class SyncService:
             stats.skipped += 1
             return
 
-        # Handle new file (or previously deleted doc now back in scope)
-        if not existing or existing.is_deleted:
+        # Handle a previously deleted document that reappeared in SharePoint.
+        # It cannot be re-created: (sharepoint_item_id, sharepoint_drive_id) is
+        # unique, so the existing row is revived in place.
+        if existing and existing.is_deleted:
+            logger.info(f"Restoring: {item.path}")
+            if not dry_run:
+                self._restore_document(existing, item, sync_run, stats)
+            else:
+                stats.added += 1
+            return
+
+        # Handle new file
+        if not existing:
             logger.info(f"Adding: {item.path}")
             if not dry_run:
                 self._add_document(item, drive_id, sync_run, stats)
@@ -459,12 +481,23 @@ class SyncService:
         # No changes
         stats.unchanged += 1
 
-    def _sync_metadata(self, document_id: int, drive_id: str, item_id: str) -> None:
-        """Fetch listItem.fields from SharePoint and store as document metadata."""
+    def _sync_metadata(
+        self, document_id: int, drive_id: str, item_id: str, raise_missing: bool = False
+    ) -> None:
+        """Fetch listItem.fields from SharePoint and store as document metadata.
+
+        With raise_missing, a 404 propagates as ItemNotFound instead of being
+        logged: the metadata refresh turns that into a soft delete, while the
+        regular sync paths keep treating it as a non-fatal warning.
+        """
         try:
             fields = self.sharepoint.get_item_fields(drive_id, item_id)
             filtered = {k: v for k, v in fields.items() if k not in self.exclude_metadata_fields}
             DocumentMetadata.replace_for_document(document_id, filtered)
+        except ItemNotFound:
+            if raise_missing:
+                raise
+            logger.warning("Item %s not found while fetching metadata", item_id)
         except Exception as e:
             logger.warning("Failed to fetch metadata for item %s: %s", item_id, e)
 
@@ -670,34 +703,175 @@ class SyncService:
         self._sync_metadata(existing.id, existing.sharepoint_drive_id, item.id)
         stats.modified += 1
 
+    def _restore_document(
+        self,
+        existing: Document,
+        item: DriveItem,
+        sync_run: SyncRun,
+        stats: SyncStats,
+    ) -> None:
+        """Revive a soft-deleted document that reappeared in SharePoint.
+
+        The blob may have been purged after the retention window, so content is
+        re-downloaded whenever the document no longer references one. The
+        deleted flag is cleared as part of the final update, so a failed
+        download leaves the document deleted rather than active but contentless.
+        """
+        if self.metadata_only:
+            existing.update(
+                name=item.name,
+                path=item.path,
+                mime_type=item.mime_type,
+                file_size=item.size,
+                web_url=item.web_url,
+                last_modified_by=item.last_modified_by,
+                sharepoint_modified_at=item.modified_at,
+                quickxor_hash=item.quickxor_hash,
+                is_deleted=False,
+            )
+            SyncEvent.create(
+                sync_run_id=sync_run.id,
+                event_type="add",
+                sharepoint_item_id=item.id,
+                name=item.name,
+                path=item.path,
+                document_id=existing.id,
+                file_size=item.size,
+                file_blob_id=None,
+            )
+            self._sync_metadata(existing.id, existing.sharepoint_drive_id, item.id)
+            stats.added += 1
+            return
+
+        if item.download_url:
+            content = self.sharepoint.download_file_by_url(item.download_url)
+        else:
+            content = self.sharepoint.download_file(existing.sharepoint_drive_id, item.id)
+
+        stats.bytes_downloaded += len(content)
+
+        mime_type = item.mime_type or magic.from_buffer(content, mime=True)
+
+        if self.verify_quickxor and item.quickxor_hash:
+            computed = quickxorhash(content)
+            if computed != item.quickxor_hash:
+                logger.warning(
+                    "QuickXorHash mismatch for %s: expected %s, got %s",
+                    item.path,
+                    item.quickxor_hash,
+                    computed,
+                )
+
+        # Reuse the blob when the document still references identical content:
+        # storing it again would raise its reference count without the document
+        # holding a second reference, leaving it unpurgeable.
+        old_blob = existing.get_blob()
+        if old_blob is not None and old_blob.sha256_hash == self.storage.calculate_hash(content):
+            blob = old_blob
+        else:
+            blob = self.storage.store_content(content, mime_type)
+
+        existing.update(
+            name=item.name,
+            path=item.path,
+            mime_type=mime_type,
+            file_size=len(content),
+            web_url=item.web_url,
+            last_modified_by=item.last_modified_by,
+            sharepoint_modified_at=item.modified_at,
+            quickxor_hash=item.quickxor_hash,
+            file_blob_id=blob.id,
+            is_deleted=False,
+        )
+
+        SyncEvent.create(
+            sync_run_id=sync_run.id,
+            event_type="add",
+            sharepoint_item_id=item.id,
+            name=item.name,
+            path=item.path,
+            document_id=existing.id,
+            file_size=len(content),
+            file_blob_id=blob.id,
+        )
+
+        self._sync_metadata(existing.id, existing.sharepoint_drive_id, item.id)
+        stats.added += 1
+
     def run_metadata_refresh(self) -> SyncRun:
         """Refresh metadata for all non-deleted documents.
 
         Creates a SyncRun with sync_type='metadata', fetches listItem.fields
         for each document, and returns the completed run.
+
+        This pass doubles as the authoritative deletion check: it already calls
+        Graph once per live document, so a 404 means the item no longer exists
+        and the document is soft-deleted. It is the backstop for deletions the
+        delta feed missed (expired token, downtime). Documents in a drive that
+        is itself unreachable are skipped rather than deleted.
         """
         docs = Document.get_all(include_deleted=False)
-        doc_refs = [
-            (doc.id, doc.sharepoint_drive_id, doc.sharepoint_item_id, doc.name) for doc in docs
-        ]
 
         sync_run = SyncRun.create(sync_type="metadata")
-        sync_run.increment_counts(unchanged=len(doc_refs))
+        sync_run.increment_counts(unchanged=len(docs))
 
         try:
             errors = 0
-            for doc_id, drive_id, item_id, name in doc_refs:
+            removed = 0
+            modified = 0
+            drive_ok: dict[str, bool] = {}
+
+            for doc in docs:
+                drive_id = doc.sharepoint_drive_id
+                if drive_id not in drive_ok:
+                    drive_ok[drive_id] = self.sharepoint.drive_exists(drive_id)
+                    if not drive_ok[drive_id]:
+                        logger.error(
+                            "Drive %s is unreachable; skipping its documents instead of "
+                            "treating them as deleted",
+                            drive_id,
+                        )
+                if not drive_ok[drive_id]:
+                    errors += 1
+                    sync_run.increment_counts(skipped=1)
+                    continue
+
                 try:
-                    self._sync_metadata(doc_id, drive_id, item_id)
+                    self._sync_metadata(
+                        doc.id, drive_id, doc.sharepoint_item_id, raise_missing=True
+                    )
+                    modified += 1
                     sync_run.increment_counts(modified=1)
+                except ItemNotFound:
+                    logger.info("Removing (no longer in SharePoint): %s", doc.path)
+                    doc.soft_delete()
+                    SyncEvent.create(
+                        sync_run_id=sync_run.id,
+                        event_type="remove",
+                        sharepoint_item_id=doc.sharepoint_item_id,
+                        name=doc.name,
+                        path=doc.path,
+                        document_id=doc.id,
+                        file_size=doc.file_size,
+                        file_blob_id=doc.file_blob_id,
+                    )
+                    removed += 1
+                    sync_run.increment_counts(removed=1)
                 except Exception as e:
                     errors += 1
                     sync_run.increment_counts(skipped=1)
-                    logger.warning("Metadata refresh failed for %s: %s", name, e)
-            sync_run.complete(
-                files_modified=sync_run.files_modified,
+                    logger.warning("Metadata refresh failed for %s: %s", doc.name, e)
+
+            if removed:
+                logger.info("Metadata refresh soft-deleted %d missing document(s)", removed)
+
+            # complete() overwrites the counters, so pass the tallies gathered
+            # here rather than the stale values on this instance.
+            sync_run = sync_run.complete(
+                files_modified=modified,
+                files_removed=removed,
                 files_skipped=errors,
-                files_unchanged=len(doc_refs),
+                files_unchanged=len(docs),
             )
         except Exception as e:
             logger.exception("Metadata refresh failed")

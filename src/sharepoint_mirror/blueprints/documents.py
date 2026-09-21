@@ -21,6 +21,7 @@ def index() -> str:
     """List all documents with search."""
     search = request.args.get("search", "").strip()
     page = request.args.get("page", 1, type=int)
+    deleted = request.args.get("deleted", "") == "1"
     per_page = 50
 
     search_filter = search if search else None
@@ -28,32 +29,29 @@ def index() -> str:
         search=search_filter,
         limit=per_page,
         offset=(page - 1) * per_page,
+        deleted_only=deleted,
     )
 
-    total = Document.count_all(search=search_filter)
+    total = Document.count_all(search=search_filter, deleted_only=deleted)
+    deleted_total = Document.count_all(deleted_only=True)
     drives = {d.id: d for d in Drive.get_all()}
+
+    context = {
+        "documents": docs,
+        "drives": drives,
+        "search": search,
+        "page": page,
+        "per_page": per_page,
+        "total": total,
+        "deleted": deleted,
+        "deleted_total": deleted_total,
+    }
 
     # Check if HTMX request
     if request.headers.get("HX-Request"):
-        return render_template(
-            "documents/_list.html",
-            documents=docs,
-            drives=drives,
-            search=search,
-            page=page,
-            per_page=per_page,
-            total=total,
-        )
+        return render_template("documents/_list.html", **context)
 
-    return render_template(
-        "documents/index.html",
-        documents=docs,
-        drives=drives,
-        search=search,
-        page=page,
-        per_page=per_page,
-        total=total,
-    )
+    return render_template("documents/index.html", **context)
 
 
 @bp.route("/<int:doc_id>")

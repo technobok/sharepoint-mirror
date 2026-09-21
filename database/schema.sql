@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS db_metadata (
     value TEXT NOT NULL
 );
 
-INSERT OR IGNORE INTO db_metadata (key, value) VALUES ('schema_version', '6');
+INSERT OR IGNORE INTO db_metadata (key, value) VALUES ('schema_version', '7');
 
 -- Application settings
 CREATE TABLE IF NOT EXISTS app_setting (
@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS document (
     file_blob_id INTEGER,
     -- Tracking
     is_deleted INTEGER NOT NULL DEFAULT 0,
+    deleted_at TEXT,
     synced_at TEXT NOT NULL,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,

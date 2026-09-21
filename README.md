@@ -12,6 +12,7 @@ Mirror SharePoint document libraries locally for browsing, search, and vector da
 - **Metadata-only mode** — explore a SharePoint site structure without downloading content
 - **QuickXorHash verification** — optional integrity check against SharePoint's server-side hashes
 - **Custom metadata** — syncs SharePoint listItem.fields (e.g. Department, Country) into a queryable key-value store
+- **Deletion tracking** — documents deleted in SharePoint are soft-deleted (delta feed, with the metadata refresh as backstop) and their content is purged after a retention window
 - **CLI tools** — sync, export metadata, verify storage, inspect status
 
 ## Requirements
@@ -141,6 +142,7 @@ MAX_FILE_SIZE_MB = 100
 | `make list` | List synced documents |
 | `make list-fields` | List SharePoint library column definitions |
 | `make refresh-metadata` | Re-fetch custom metadata for all synced documents |
+| `make purge-deleted` | Release blobs of documents deleted past the retention window |
 | `make check` | Run ruff format/lint + ty typecheck |
 | `make clean` | Remove temp files and database |
 
@@ -163,11 +165,27 @@ flask --app wsgi export-metadata [-o FILE] [-f json|jsonl] [--include-blob-path]
 flask --app wsgi list-fields [--library NAME] [--include-hidden]
 flask --app wsgi refresh-metadata [-l LIBRARY] [-v]
 
+# Deleted documents
+flask --app wsgi purge-deleted [--days N] [--dry-run]
+
 # Maintenance
 flask --app wsgi test-connection
 flask --app wsgi clear-delta-tokens
 flask --app wsgi verify-storage
 ```
+
+## Deleted Documents
+
+A document deleted in SharePoint is soft-deleted here: the row is kept (with `deleted_at` set) and a `remove` sync event is logged, while the blob is retained for the retention window.
+
+Two detection paths:
+
+1. **Delta sync** — Graph reports the deletion with a `deleted` facet and no name; the document is matched by SharePoint item id.
+2. **Metadata refresh** — a `404` for an item that is still marked live means it is gone. This is the backstop for deletions the delta feed missed (expired token, downtime). If the library itself is unreachable, its documents are skipped rather than deleted.
+
+Deleted documents drop out of the document list (use the *Show deleted* filter), the XLSX catalog and the metadata export, which is how downstream consumers such as clara-ingest learn to remove them.
+
+Blobs are released by `purge-deleted` once `PURGE_DELETED_AFTER_DAYS` (default 30) has passed; the worker runs this daily. The document row survives as a tombstone, and a document restored from the recycle bin is revived in place — re-downloading its content if the blob was already purged.
 
 ## Architecture
 

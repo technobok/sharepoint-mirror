@@ -55,6 +55,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         # Sync defaults
         SYNC_INTERVAL=300,
         METADATA_REFRESH_INTERVAL=1800,
+        PURGE_DELETED_AFTER_DAYS=30,
         SYNC_DOWNLOAD_TIMEOUT=300,
         SYNC_MAX_FILE_SIZE_MB=100,
         SYNC_INCLUDE_EXTENSIONS="",
@@ -128,6 +129,9 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 app.config["SYNC_INTERVAL"] = config.getint("sync", "INTERVAL", fallback=300)
                 app.config["METADATA_REFRESH_INTERVAL"] = config.getint(
                     "sync", "METADATA_REFRESH_INTERVAL", fallback=1800
+                )
+                app.config["PURGE_DELETED_AFTER_DAYS"] = config.getint(
+                    "sync", "PURGE_DELETED_AFTER_DAYS", fallback=30
                 )
                 app.config["SYNC_DOWNLOAD_TIMEOUT"] = config.getint(
                     "sync", "DOWNLOAD_TIMEOUT", fallback=300

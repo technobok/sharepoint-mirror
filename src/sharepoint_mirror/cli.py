@@ -214,6 +214,26 @@ def register_cli_commands(app: Flask) -> None:
         wb.save(output)
         click.echo(f"Exported {len(docs)} document(s) to {output}")
 
+    @app.cli.command("purge-deleted")
+    @click.option("--days", "-d", type=int, help="Retention window (default: config value)")
+    @click.option("--dry-run", is_flag=True, help="Show what would be purged without deleting")
+    def purge_deleted_command(days: int | None, dry_run: bool) -> None:
+        """Release blobs for documents deleted from SharePoint past the retention window."""
+        logging.basicConfig(level=logging.INFO, stream=sys.stdout)
+
+        from sharepoint_mirror.services.purge import purge_deleted
+
+        window = days if days is not None else current_app.config["PURGE_DELETED_AFTER_DAYS"]
+        stats = purge_deleted(days=days, dry_run=dry_run)
+
+        if dry_run:
+            click.echo(f"Would purge {stats.documents} document(s) deleted over {window} days ago.")
+            return
+        click.echo(
+            f"Purged {stats.documents} document(s): {stats.blobs_deleted} blob(s) removed, "
+            f"{stats.bytes_freed / (1024 * 1024):.1f} MB freed."
+        )
+
     @app.cli.command("list-fields")
     @click.option("--library", "-l", help="Specific library (default: all)")
     @click.option("--include-hidden", is_flag=True, help="Include hidden columns")

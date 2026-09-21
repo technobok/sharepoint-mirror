@@ -7,7 +7,7 @@
     <header>
         <hgroup>
             <h1>Documents</h1>
-            <p>{{ total }} synchronized document(s)
+            <p>{{ total }} {{ 'deleted' if deleted else 'synchronized' }} document(s)
                 &mdash; <a href="{{ url_for('documents.catalog_xlsx') }}">Download XLSX catalog</a>
             </p>
         </hgroup>
@@ -18,10 +18,17 @@
                name="search"
                placeholder="Search by name or path..."
                value="{{ search }}"
-               hx-get="{{ url_for('documents.index') }}"
+               hx-get="{{ url_for('documents.index', deleted='1' if deleted else None) }}"
                hx-trigger="input changed delay:300ms, search"
                hx-target="#document-list"
                hx-swap="innerHTML">
+        {% if deleted %}
+        <a href="{{ url_for('documents.index', search=search) }}"
+           role="button" class="outline small">Show active</a>
+        {% else %}
+        <a href="{{ url_for('documents.index', search=search, deleted='1') }}"
+           role="button" class="outline small">Show deleted ({{ deleted_total }})</a>
+        {% endif %}
     </div>
 
     <div id="document-list">
