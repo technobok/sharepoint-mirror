@@ -3,15 +3,16 @@
 from io import BytesIO
 
 from flask import Blueprint, abort, render_template, request, send_file
-from openpyxl import Workbook
-from openpyxl.styles import Font
 from werkzeug.wrappers import Response
 
 from sharepoint_mirror.blueprints.auth import login_required
 from sharepoint_mirror.models import Document, DocumentMetadata, Drive
 from sharepoint_mirror.services import StorageService
+from sharepoint_mirror.services.export import build_catalog_workbook
 
 bp = Blueprint("documents", __name__, url_prefix="/documents")
+
+CATALOG_METADATA_FIELDS = ["ExcludeFromChatDatabase", "Countryofrelevance"]
 
 
 @bp.route("/")
@@ -137,56 +138,9 @@ def catalog_xlsx() -> Response:
     """Export full document catalog as XLSX."""
     docs = Document.get_all(include_deleted=False)
     drives = {d.id: d for d in Drive.get_all()}
+    metadata = DocumentMetadata.get_for_documents(CATALOG_METADATA_FIELDS)
 
-    wb = Workbook()
-    ws = wb.active
-    assert ws is not None
-    ws.title = "Documents"
-
-    headers = [
-        "Library",
-        "Name",
-        "Path",
-        "MIME Type",
-        "File Size",
-        "Web URL",
-        "Created By",
-        "Last Modified By",
-        "SP Created",
-        "SP Modified",
-        "Synced At",
-        "QuickXor Hash",
-        "SharePoint Item ID",
-        "SharePoint Drive ID",
-    ]
-    ws.append(headers)
-
-    bold = Font(bold=True)
-    for cell in ws[1]:
-        cell.font = bold
-
-    for doc in docs:
-        drive = drives.get(doc.sharepoint_drive_id)
-        ws.append(
-            [
-                drive.name if drive else doc.sharepoint_drive_id,
-                doc.name,
-                doc.path,
-                doc.mime_type,
-                doc.file_size,
-                doc.web_url,
-                doc.created_by,
-                doc.last_modified_by,
-                doc.sharepoint_created_at,
-                doc.sharepoint_modified_at,
-                doc.synced_at,
-                doc.quickxor_hash,
-                doc.sharepoint_item_id,
-                doc.sharepoint_drive_id,
-            ]
-        )
-
-    ws.auto_filter.ref = ws.dimensions
+    wb = build_catalog_workbook(docs, drives, CATALOG_METADATA_FIELDS, metadata)
 
     buf = BytesIO()
     wb.save(buf)

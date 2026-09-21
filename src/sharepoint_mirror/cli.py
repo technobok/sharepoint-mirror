@@ -198,76 +198,19 @@ def register_cli_commands(app: Flask) -> None:
     @click.option("--output", "-o", default="catalog.xlsx", help="Output file path")
     def export_catalog_command(output: str) -> None:
         """Export full document catalog as XLSX spreadsheet."""
-        from openpyxl import Workbook
-        from openpyxl.styles import Font
-
         from sharepoint_mirror.models import Document, DocumentMetadata, Drive
+        from sharepoint_mirror.services.export import build_catalog_workbook
 
         docs = Document.get_all(include_deleted=False)
         drives = {d.id: d for d in Drive.get_all()}
 
         # Collect custom metadata for all documents and discover field names
-        doc_metadata: dict[int, dict[str, list[str]]] = {}
-        for doc in docs:
-            meta = DocumentMetadata.get_for_document(doc.id)
-            if meta:
-                doc_metadata[doc.id] = meta
+        doc_metadata = DocumentMetadata.get_for_documents()
 
         # Get all distinct custom field names in sorted order
         custom_fields = sorted({name for meta in doc_metadata.values() for name in meta})
 
-        wb = Workbook()
-        ws = wb.active
-        assert ws is not None
-        ws.title = "Documents"
-
-        headers = [
-            "Library",
-            "Name",
-            "Path",
-            "MIME Type",
-            "File Size",
-            "Web URL",
-            "Created By",
-            "Last Modified By",
-            "SP Created",
-            "SP Modified",
-            "Synced At",
-            "QuickXor Hash",
-            "SharePoint Item ID",
-            "SharePoint Drive ID",
-        ] + custom_fields
-        ws.append(headers)
-
-        bold = Font(bold=True)
-        for cell in ws[1]:
-            cell.font = bold
-
-        for doc in docs:
-            drive = drives.get(doc.sharepoint_drive_id)
-            row = [
-                drive.name if drive else doc.sharepoint_drive_id,
-                doc.name,
-                doc.path,
-                doc.mime_type,
-                doc.file_size,
-                doc.web_url,
-                doc.created_by,
-                doc.last_modified_by,
-                doc.sharepoint_created_at,
-                doc.sharepoint_modified_at,
-                doc.synced_at,
-                doc.quickxor_hash,
-                doc.sharepoint_item_id,
-                doc.sharepoint_drive_id,
-            ]
-            meta = doc_metadata.get(doc.id, {})
-            for field_name in custom_fields:
-                values = meta.get(field_name, [])
-                row.append("; ".join(v for v in values if v is not None) if values else "")
-            ws.append(row)
-
-        ws.auto_filter.ref = ws.dimensions
+        wb = build_catalog_workbook(docs, drives, custom_fields, doc_metadata)
         wb.save(output)
         click.echo(f"Exported {len(docs)} document(s) to {output}")
 
