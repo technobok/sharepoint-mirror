@@ -14,9 +14,11 @@ from sharepoint_mirror.models import (
     DocumentMetadata,
     Drive,
     FileBlob,
+    Folder,
     SyncEvent,
     SyncRun,
 )
+from sharepoint_mirror.models.folder import join_path
 from sharepoint_mirror.quickxorhash import quickxorhash
 from sharepoint_mirror.services.sharepoint import (
     DeltaTokenExpired,
@@ -183,6 +185,10 @@ class SyncService:
             return False, "no include pattern matched"
         return True, ""
 
+    def _in_scope(self, item_path: str) -> bool:
+        """Whether a path passes both INCLUDE_PATHS and PATH_PATTERNS."""
+        return self._matches_include_paths(item_path) and self._matches_path_patterns(item_path)[0]
+
     def _should_process_file(self, item: DriveItem) -> tuple[bool, str]:
         """Check if a file should be processed. Returns (should_process, reason)."""
         if item.is_folder:
@@ -326,7 +332,15 @@ class SyncService:
 
         logger.info(f"Received {len(items)} items from delta query")
 
+        # Folders first, so each file's path can be built from its parent's.
+        if dry_run:
+            folder_paths = {f.sharepoint_item_id: f.path for f in Folder.get_by_drive(drive_id)}
+        else:
+            folder_paths = self._sync_folders(items, drive_id, sync_run, stats)
+
         for item in items:
+            if not item.is_deleted and not item.is_folder and item.parent_id in folder_paths:
+                item.path = join_path(folder_paths[item.parent_id], item.name)
             try:
                 self._process_item(
                     item=item,
@@ -339,6 +353,10 @@ class SyncService:
                 error_msg = f"Error processing {item.path}: {e}"
                 logger.error(error_msg)
                 stats.errors.append(error_msg)
+
+        # Renaming or moving a folder does not bring its files back through delta.
+        if not dry_run:
+            self._rebase_paths(drive_id, folder_paths, sync_run, stats)
 
         # Save new delta token
         if not dry_run and new_delta_link:
@@ -360,6 +378,8 @@ class SyncService:
 
         # Handle deletion
         if item.is_deleted:
+            if Folder.get_by_item_id(item.id, drive_id) is not None:
+                return  # already handled by _sync_folders
             if existing and not existing.is_deleted:
                 logger.info(f"Removing: {existing.path}")
                 if not dry_run:
@@ -381,11 +401,17 @@ class SyncService:
         if item.is_folder:
             return
 
+        # Record the containing folder, which full syncs fill in for older rows.
+        if (
+            existing
+            and not dry_run
+            and item.parent_id
+            and existing.parent_item_id != item.parent_id
+        ):
+            existing = existing.update(parent_item_id=item.parent_id)
+
         # Determine if the item is within configured paths
-        item_in_scope = self._matches_include_paths(item.path)
-        if item_in_scope:
-            pattern_ok, _ = self._matches_path_patterns(item.path)
-            item_in_scope = pattern_ok
+        item_in_scope = self._in_scope(item.path)
 
         # Handle existing document that moved out of scope
         if existing and not existing.is_deleted and not item_in_scope:
@@ -481,6 +507,100 @@ class SyncService:
         # No changes
         stats.unchanged += 1
 
+    def _sync_folders(
+        self,
+        items: list[DriveItem],
+        drive_id: str,
+        sync_run: SyncRun,
+        stats: SyncStats,
+    ) -> dict[str, str]:
+        """Record the feed's folders, remove deleted ones with their contents, rebuild paths.
+
+        Returns the path of every live folder whose chain reaches the root, by item id.
+        A deleted item carries no folder facet, so a deletion is a folder's when its id
+        is a known folder.
+        """
+        for item in items:
+            if item.is_folder and not item.is_deleted:
+                Folder.upsert(item.id, drive_id, item.parent_id, item.name, item.is_root)
+
+        for item in items:
+            if not item.is_deleted:
+                continue
+            folder = Folder.get_by_item_id(item.id, drive_id)
+            if folder is None or folder.is_deleted:
+                continue
+            logger.info(f"Removing folder: {folder.path}")
+            subtree = set(Folder.soft_delete_subtree(item.id, drive_id))
+            for doc in Document.get_by_drive(drive_id):
+                if doc.parent_item_id in subtree:
+                    logger.info(f"Removing (folder deleted): {doc.path}")
+                    self._remove_document(doc, sync_run)
+                    stats.removed += 1
+
+        return Folder.rebuild_paths(drive_id)
+
+    def _rebase_paths(
+        self,
+        drive_id: str,
+        folder_paths: dict[str, str],
+        sync_run: SyncRun,
+        stats: SyncStats,
+    ) -> None:
+        """Bring every live document's path in line with its folder's current path.
+
+        A renamed or moved folder comes through delta alone, so its files are moved
+        here: logged like a rename, or removed when the new path is out of scope.
+        """
+        for doc in Document.get_by_drive(drive_id):
+            if doc.parent_item_id not in folder_paths:
+                continue
+            path = join_path(folder_paths[doc.parent_item_id], doc.name)
+            if path == doc.path:
+                continue
+            if not self._in_scope(path):
+                logger.info(f"Removing (folder moved out of scope): {doc.path}")
+                self._remove_document(doc, sync_run)
+                stats.removed += 1
+                continue
+            logger.info(f"Path changed with its folder: {doc.path} -> {path}")
+            SyncEvent.create(
+                sync_run_id=sync_run.id,
+                event_type="modify_remove",
+                sharepoint_item_id=doc.sharepoint_item_id,
+                name=doc.name,
+                path=doc.path,
+                document_id=doc.id,
+                file_size=doc.file_size,
+                file_blob_id=doc.file_blob_id,
+            )
+            SyncEvent.create(
+                sync_run_id=sync_run.id,
+                event_type="modify_add",
+                sharepoint_item_id=doc.sharepoint_item_id,
+                name=doc.name,
+                path=path,
+                document_id=doc.id,
+                file_size=doc.file_size,
+                file_blob_id=doc.file_blob_id,
+            )
+            doc.update(path=path)
+            stats.modified += 1
+
+    def _remove_document(self, doc: Document, sync_run: SyncRun) -> None:
+        """Soft-delete a document and log its removal."""
+        doc.soft_delete()
+        SyncEvent.create(
+            sync_run_id=sync_run.id,
+            event_type="remove",
+            sharepoint_item_id=doc.sharepoint_item_id,
+            name=doc.name,
+            path=doc.path,
+            document_id=doc.id,
+            file_size=doc.file_size,
+            file_blob_id=doc.file_blob_id,
+        )
+
     def _sync_metadata(
         self, document_id: int, drive_id: str, item_id: str, raise_missing: bool = False
     ) -> None:
@@ -524,6 +644,7 @@ class SyncService:
                 sharepoint_modified_at=item.modified_at,
                 quickxor_hash=item.quickxor_hash,
                 file_blob_id=None,
+                parent_item_id=item.parent_id,
             )
             SyncEvent.create(
                 sync_run_id=sync_run.id,
@@ -579,6 +700,7 @@ class SyncService:
             sharepoint_modified_at=item.modified_at,
             quickxor_hash=item.quickxor_hash,
             file_blob_id=blob.id,
+            parent_item_id=item.parent_id,
         )
 
         # Log event

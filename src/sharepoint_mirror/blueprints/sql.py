@@ -10,7 +10,7 @@ from flask import (
 )
 from werkzeug.wrappers import Response
 
-from sharepoint_mirror.blueprints.auth import login_required
+from sharepoint_mirror.blueprints.auth import admin_required
 from sharepoint_mirror.db import get_db
 from sharepoint_mirror.services.export import write_xlsx
 
@@ -30,7 +30,7 @@ def _get_schema() -> list[dict[str, object]]:
 
 
 @bp.route("/", methods=["GET"])
-@login_required
+@admin_required
 def index() -> str:
     """Show the SQL query page."""
     schema = _get_schema()
@@ -38,7 +38,7 @@ def index() -> str:
 
 
 @bp.route("/", methods=["POST"])
-@login_required
+@admin_required
 def execute() -> str:
     """Execute a SQL query and display results."""
     sql = request.form.get("sql", "").strip()
@@ -66,7 +66,7 @@ def execute() -> str:
 
 
 @bp.route("/export", methods=["POST"])
-@login_required
+@admin_required
 def export() -> str | Response:
     """Export SQL query results as XLSX."""
     sql = request.form.get("sql", "").strip()

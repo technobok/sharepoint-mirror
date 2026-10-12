@@ -9,6 +9,7 @@
             <h1>Sync History</h1>
             <p>SharePoint synchronization runs</p>
         </hgroup>
+        {% if is_admin %}
         <div class="sync-actions">
             <form action="{{ url_for('sync.trigger') }}" method="post" style="display:inline">
                 <button type="submit" {% if current_run %}disabled{% endif %}>
@@ -30,6 +31,7 @@
                 </button>
             </form>
         </div>
+        {% endif %}
     </header>
 
     {% if current_run %}

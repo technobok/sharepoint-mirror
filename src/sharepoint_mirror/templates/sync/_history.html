@@ -32,7 +32,7 @@
     </tbody>
 </table>
 {% else %}
-<p class="no-results">No sync runs yet. Click "Sync Now" to start synchronizing.</p>
+<p class="no-results">No sync runs yet.{% if is_admin %} Click "Sync Now" to start synchronizing.{% endif %}</p>
 {% endif %}
 
 {% if total is defined and per_page is defined and total > per_page %}

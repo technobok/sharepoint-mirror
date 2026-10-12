@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS db_metadata (
     value TEXT NOT NULL
 );
 
-INSERT OR IGNORE INTO db_metadata (key, value) VALUES ('schema_version', '7');
+INSERT OR IGNORE INTO db_metadata (key, value) VALUES ('schema_version', '8');
 
 -- Application settings
 CREATE TABLE IF NOT EXISTS app_setting (
@@ -49,6 +49,8 @@ CREATE TABLE IF NOT EXISTS document (
     sharepoint_created_at TEXT,
     sharepoint_modified_at TEXT,
     quickxor_hash TEXT,
+    -- Containing folder's SharePoint item id (folder.sharepoint_item_id)
+    parent_item_id TEXT,
     -- Reference to blob content
     file_blob_id INTEGER,
     -- Tracking
@@ -145,6 +147,24 @@ CREATE TABLE IF NOT EXISTS drive (
 );
 
 -- Delta tokens for Graph API (per drive)
+-- Folders, keyed by SharePoint item id. Document paths are rebuilt from the parent
+-- chain: Graph's delta feed does not resend a folder's children when it is renamed.
+CREATE TABLE IF NOT EXISTS folder (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sharepoint_item_id TEXT NOT NULL,
+    sharepoint_drive_id TEXT NOT NULL,
+    parent_item_id TEXT,
+    name TEXT NOT NULL,
+    path TEXT NOT NULL,
+    is_root INTEGER NOT NULL DEFAULT 0,
+    is_deleted INTEGER NOT NULL DEFAULT 0,
+    deleted_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(sharepoint_item_id, sharepoint_drive_id)
+);
+CREATE INDEX IF NOT EXISTS idx_folder_drive ON folder(sharepoint_drive_id);
+
 CREATE TABLE IF NOT EXISTS delta_token (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     drive_id TEXT UNIQUE NOT NULL,

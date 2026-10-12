@@ -92,6 +92,17 @@ DB_PATH = /path/to/gatekeeper/instance/gatekeeper.sqlite3
 
 Users log in via Gatekeeper's centralised login page (requires `server.login_url` to be set in Gatekeeper — see the [Gatekeeper README](../gatekeeper/README.md#centralised-sso-login)).
 
+Any signed-in user can browse documents and sync history. The SQL page and the sync buttons are for members of one Gatekeeper group, `clara-admin` by default:
+
+```ini
+[access]
+ADMIN_GROUP = clara-admin
+```
+
+### Folders and paths
+
+Folders are stored by SharePoint item id, and each document records its containing folder. Paths are rebuilt from that parent chain on every sync, because Graph's delta feed does not resend a folder's files when the folder is renamed or moved. After upgrading to schema version 8, run one full sync (`flask --app wsgi sync --full`) to record the folders; files whose modified date has not changed are not downloaded again.
+
 ### Sync Filtering
 
 ```ini

@@ -79,6 +79,11 @@ MAX_FILE_SIZE_MB = 100
 # URL = https://auth.internal.example.com
 # API_KEY = gk_...
 
+# Gatekeeper group whose members may use the SQL page and start syncs.
+# Everyone else who can sign in may browse documents and sync history.
+#[access]
+#ADMIN_GROUP = clara-admin
+
 # Override proxy header trust levels (ProxyFix is always enabled with all=1).
 # Set to 0 to disable trusting a specific header.
 #[proxy]

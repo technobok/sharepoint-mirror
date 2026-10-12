@@ -11,7 +11,7 @@ _COLUMNS = (
     "id, sharepoint_item_id, sharepoint_drive_id, name, path, "
     "mime_type, file_size, web_url, created_by, last_modified_by, "
     "sharepoint_created_at, sharepoint_modified_at, quickxor_hash, "
-    "file_blob_id, is_deleted, synced_at, created_at, updated_at, deleted_at"
+    "file_blob_id, is_deleted, synced_at, created_at, updated_at, deleted_at, parent_item_id"
 )
 
 
@@ -38,6 +38,7 @@ class Document:
     created_at: str
     updated_at: str
     deleted_at: str | None = None
+    parent_item_id: str | None = None
 
     @classmethod
     def from_row(cls, row: tuple) -> Document:
@@ -62,6 +63,7 @@ class Document:
             created_at=row[16],
             updated_at=row[17],
             deleted_at=row[18],
+            parent_item_id=row[19],
         )
 
     @classmethod
@@ -110,6 +112,7 @@ class Document:
         sharepoint_modified_at: str | None = None,
         quickxor_hash: str | None = None,
         file_blob_id: int | None = None,
+        parent_item_id: str | None = None,
     ) -> Document:
         """Create a new document."""
         now = datetime.now(UTC).isoformat()
@@ -121,8 +124,8 @@ class Document:
                     sharepoint_item_id, sharepoint_drive_id, name, path,
                     mime_type, file_size, web_url, created_by, last_modified_by,
                     sharepoint_created_at, sharepoint_modified_at, quickxor_hash,
-                    file_blob_id, is_deleted, synced_at, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
+                    file_blob_id, parent_item_id, is_deleted, synced_at, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
                 """,
                 (
                     sharepoint_item_id,
@@ -138,6 +141,7 @@ class Document:
                     sharepoint_modified_at,
                     quickxor_hash,
                     file_blob_id,
+                    parent_item_id,
                     now,
                     now,
                     now,
@@ -165,6 +169,7 @@ class Document:
         quickxor_hash: str | None = None,
         file_blob_id: int | None = None,
         is_deleted: bool | None = None,
+        parent_item_id: str | None = None,
     ) -> Document:
         """Update document fields."""
         now = datetime.now(UTC).isoformat()
@@ -205,6 +210,9 @@ class Document:
         if file_blob_id is not None:
             updates.append("file_blob_id = ?")
             params.append(file_blob_id)
+        if parent_item_id is not None:
+            updates.append("parent_item_id = ?")
+            params.append(parent_item_id)
         if is_deleted is not None:
             updates.append("is_deleted = ?")
             params.append(1 if is_deleted else 0)

@@ -42,6 +42,7 @@
         </footer>
     </article>
 
+    {% if is_admin %}
     <article>
         <header>Actions</header>
         <p>Synchronize documents from SharePoint</p>
@@ -51,6 +52,7 @@
             </form>
         </footer>
     </article>
+    {% endif %}
 </div>
 
 {% if stats.recent_syncs %}

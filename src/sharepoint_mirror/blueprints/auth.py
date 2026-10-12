@@ -55,6 +55,36 @@ def login_required(view: Callable[..., Any]) -> Callable[..., Any]:
     return wrapped_view
 
 
+def is_admin() -> bool:
+    """Whether the current user may run SQL and start syncs (a member of ADMIN_GROUP).
+
+    Without Gatekeeper the app is open to everyone, as login_required is.
+    """
+    if not current_app.config.get("GATEKEEPER_CLIENT"):
+        return True
+    user = g.get("user")
+    return user is not None and user.in_group(current_app.config["ADMIN_GROUP"])
+
+
+def admin_required(view: Callable[..., Any]) -> Callable[..., Any]:
+    """Decorator for admin-only views: login first, then 403 for non-admins."""
+
+    @functools.wraps(view)
+    @login_required
+    def wrapped_view(*args: Any, **kwargs: Any) -> Any:
+        if not is_admin():
+            return "Forbidden: this page is for administrators.", 403
+        return view(*args, **kwargs)
+
+    return wrapped_view
+
+
+@bp.app_context_processor
+def inject_roles() -> dict[str, bool]:
+    """Expose is_admin to every template, to hide what non-admins cannot use."""
+    return {"is_admin": is_admin()}
+
+
 @bp.route("/login")
 def login() -> str | Response:
     """Redirect to Gatekeeper SSO login, or show fallback page."""

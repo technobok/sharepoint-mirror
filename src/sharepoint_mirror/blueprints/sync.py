@@ -6,7 +6,7 @@ import threading
 from flask import Blueprint, current_app, flash, redirect, render_template, request, url_for
 from werkzeug.wrappers import Response
 
-from sharepoint_mirror.blueprints.auth import login_required
+from sharepoint_mirror.blueprints.auth import admin_required, login_required
 from sharepoint_mirror.models import Document, SyncEvent, SyncRun
 from sharepoint_mirror.services import SyncService
 
@@ -67,7 +67,7 @@ def view(run_id: int) -> str | Response:
 
 
 @bp.route("/trigger", methods=["POST"])
-@login_required
+@admin_required
 def trigger() -> str | Response:
     """Trigger a new sync."""
     full_sync = request.form.get("full", "0") == "1"
@@ -124,7 +124,7 @@ def _get_running_metadata_refresh() -> SyncRun | None:
 
 
 @bp.route("/refresh-metadata", methods=["POST"])
-@login_required
+@admin_required
 def refresh_metadata() -> str | Response:
     """Start a background metadata refresh for all synced documents."""
     existing = _get_running_metadata_refresh()

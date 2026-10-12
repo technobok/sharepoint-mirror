@@ -27,6 +27,9 @@ class DriveItem:
     # For delta queries
     is_deleted: bool = False
     download_url: str | None = None
+    # Containing folder's item id; the drive's root folder carries the root facet
+    parent_id: str | None = None
+    is_root: bool = False
 
 
 @dataclass
@@ -199,9 +202,9 @@ class SharePointClient:
                 # Deleted items carry the deleted facet and no name — Graph
                 # returns only id/deleted/parentReference for them, so they
                 # must be parsed leniently rather than skipped.
-                if "name" not in item and "deleted" not in item:
-                    # Nameless non-deletions (e.g. root folder entries) carry
-                    # nothing actionable.
+                if "name" not in item and "deleted" not in item and "root" not in item:
+                    # Other nameless non-deletions carry nothing actionable. The
+                    # root folder is kept: it anchors the folder paths.
                     continue
                 items.append(self._parse_drive_item(item, drive_id))
 
@@ -264,6 +267,8 @@ class SharePointClient:
             quickxor_hash=quickxor_hash,
             is_deleted=is_deleted,
             download_url=download_url,
+            parent_id=parent_ref.get("id"),
+            is_root="root" in item,
         )
 
     def get_item_fields(self, drive_id: str, item_id: str) -> dict[str, Any]:

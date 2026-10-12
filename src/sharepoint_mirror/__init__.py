@@ -65,6 +65,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         SYNC_METADATA_ONLY=False,
         SYNC_VERIFY_QUICKXOR_HASH=False,
         SYNC_EXCLUDE_METADATA_FIELDS="",
+        # Gatekeeper group allowed to run SQL and start syncs
+        ADMIN_GROUP="clara-admin",
     )
 
     if test_config is None:
@@ -161,6 +163,11 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 app.config["GATEKEEPER_DB_PATH"] = config.get("gatekeeper", "DB_PATH", fallback="")
                 app.config["GATEKEEPER_URL"] = config.get("gatekeeper", "URL", fallback="")
                 app.config["GATEKEEPER_API_KEY"] = config.get("gatekeeper", "API_KEY", fallback="")
+
+            if config.has_section("access"):
+                app.config["ADMIN_GROUP"] = config.get(
+                    "access", "ADMIN_GROUP", fallback="clara-admin"
+                )
 
             if config.has_section("proxy"):
                 app.config["PROXY_X_FOR"] = config.getint("proxy", "X_FORWARDED_FOR", fallback=1)
