@@ -16,13 +16,20 @@
             <ul>
                 <li><a href="{{ url_for('index') }}" class="brand"><strong>SharePoint Mirror</strong></a></li>
             </ul>
-            <ul>
+            <button type="button" class="nav-toggle" aria-label="Menu"
+                    aria-controls="nav-menu" aria-expanded="false">
+                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                    <line x1="3" y1="6" x2="21" y2="6"></line>
+                    <line x1="3" y1="12" x2="21" y2="12"></line>
+                    <line x1="3" y1="18" x2="21" y2="18"></line>
+                </svg>
+            </button>
+            <ul id="nav-menu" class="nav-menu">
                 <li><a href="{{ url_for('documents.index') }}">Documents</a></li>
                 <li><a href="{{ url_for('sync.index') }}">Sync</a></li>
                 {% if is_admin %}<li><a href="{{ url_for('sql.index') }}">SQL</a></li>{% endif %}
                 {% if g.user %}
-                <li><small>{{ g.user.username }}</small></li>
-                <li><a href="{{ url_for('auth.logout') }}">Logout</a></li>
+                <li><a href="{{ whoami_url() }}" title="Your account">{{ g.user.fullname or g.user.username }}</a></li>
                 {% endif %}
                 <li>
                     <label class="theme-toggle" aria-label="Toggle theme">

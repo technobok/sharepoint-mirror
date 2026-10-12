@@ -56,10 +56,18 @@ class FakeSharePoint:
         return {}
 
 
+class FakeGatekeeper:
+    """Configured but serving no login page, so the account link falls back."""
+
+    def get_login_url(self) -> None:
+        return None
+
+
 class FakeUser:
-    def __init__(self, username: str, groups: list[str]) -> None:
+    def __init__(self, username: str, groups: list[str], fullname: str = "") -> None:
         self.username = username
         self.groups = groups
+        self.fullname = fullname
 
     def in_group(self, name: str) -> bool:
         return name in self.groups
@@ -80,8 +88,8 @@ def app(tmp_path) -> Flask:
 @pytest.fixture
 def signed_in(app):
     """Sign requests in as a user with the groups set on the returned holder."""
-    holder = {"user": FakeUser("pat", [])}
-    app.config["GATEKEEPER_CLIENT"] = object()
+    holder = {"user": FakeUser("pat", [], "Pat Weaver")}
+    app.config["GATEKEEPER_CLIENT"] = FakeGatekeeper()
 
     @app.before_request
     def sign_in() -> None:

@@ -435,3 +435,68 @@ dd {
 nav[aria-label="breadcrumb"] {
     margin-bottom: 1rem;
 }
+
+/* Narrow screens: the menu moves behind a hamburger, in a panel under the header,
+   so nothing runs off the side. The brand never shrinks or wraps. */
+header nav > ul:first-of-type { flex-shrink: 0; }
+header nav .brand { white-space: nowrap; }
+
+.nav-toggle { display: none; }
+
+@media (max-width: 767px) {
+    header { position: relative; }
+
+    .nav-toggle {
+        display: inline-flex;
+        align-items: center;
+        padding: 0.5rem;
+        margin: 0;
+        width: auto;
+        background: none;
+        border: none;
+        color: var(--pico-primary);
+        box-shadow: none;
+    }
+
+    .nav-toggle:hover,
+    .nav-toggle[aria-expanded="true"] { color: var(--pico-primary-hover); }
+
+    header nav ul.nav-menu {
+        display: none;
+        position: absolute;
+        top: 100%;
+        left: 0;
+        right: 0;
+        z-index: 10;
+        margin: 0;
+        padding: 0.25rem var(--pico-spacing);
+        flex-direction: column;
+        align-items: stretch;
+        background: var(--pico-background-color);
+        border-bottom: var(--pico-border-width) solid var(--pico-muted-border-color);
+        box-shadow: 0 0.5rem 1rem rgba(0, 0, 0, 0.1);
+    }
+
+    header nav ul.nav-menu.open { display: flex; }
+
+    header nav ul.nav-menu li {
+        display: block;
+        padding: 0;
+        border-bottom: var(--pico-border-width) solid var(--pico-muted-border-color);
+    }
+
+    header nav ul.nav-menu li:last-child { border-bottom: none; }
+
+    /* A full-width row is the tap target, not just the words */
+    header nav ul.nav-menu li > a,
+    header nav ul.nav-menu li > button,
+    header nav ul.nav-menu li > .theme-toggle {
+        display: flex;
+        align-items: center;
+        gap: 0.4rem;
+        margin: 0;
+        padding: 0.75rem 0;
+    }
+
+    header nav ul.nav-menu li > button { width: 100%; justify-content: center; }
+}

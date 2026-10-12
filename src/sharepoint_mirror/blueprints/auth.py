@@ -79,10 +79,27 @@ def admin_required(view: Callable[..., Any]) -> Callable[..., Any]:
     return wrapped_view
 
 
+def derive_whoami_url(login_url: str | None) -> str:
+    """Gatekeeper's account page, where people see who they are signed in as and log out.
+
+    It sits beside gatekeeper's login page, so it is derived from the login URL
+    gatekeeper reports, falling back to where Caddy serves it.
+    """
+    if login_url and login_url.endswith("/auth/login"):
+        return login_url.removesuffix("/login") + "/whoami"
+    return "/gatekeeper/auth/whoami"
+
+
+def whoami_url() -> str:
+    gk = current_app.config.get("GATEKEEPER_CLIENT")
+    return derive_whoami_url(gk.get_login_url() if gk else None)
+
+
 @bp.app_context_processor
-def inject_roles() -> dict[str, bool]:
-    """Expose is_admin to every template, to hide what non-admins cannot use."""
-    return {"is_admin": is_admin()}
+def inject_roles() -> dict[str, Any]:
+    """Expose is_admin to every template, to hide what non-admins cannot use, and the
+    account page link (the function: only the nav of a signed-in page calls it)."""
+    return {"is_admin": is_admin(), "whoami_url": whoami_url}
 
 
 @bp.route("/login")
