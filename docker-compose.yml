@@ -4,6 +4,9 @@ x-common: &common
     - ./config.ini:/app/config.ini:ro
     - ./instance:/app/instance
     - ${BLOBS_DIRECTORY:-./instance/blobs}:/app/instance/blobs
+    # Folder sources: directories under this host folder, read-only (config.ini
+    # [sources] ROOT = /sources)
+    - ${SOURCES_DIRECTORY:-./sources}:/sources:ro
     - ${GATEKEEPER_INSTANCE:-../gatekeeper/instance}:/gatekeeper-data
   environment:
     - TZ=${TZ:-UTC}

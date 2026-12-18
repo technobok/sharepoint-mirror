@@ -82,6 +82,24 @@ SITE_PATH = /sites/Documents
 # LIBRARY_NAME = Documents  # optional, omit to sync all libraries
 ```
 
+### Folder sources
+
+A folder source mirrors the files of a directory under `SOURCES_ROOT` (`[sources] ROOT`; in Docker `/sources`, which the compose file mounts read-only from the host's `SOURCES_DIRECTORY`, default `./sources`). Every sync walks the whole folder: a file is read again only when its size or modified time changed, and stored again only when its content did; a file gone is removed, one back is restored (the same document, so its settings in clara-ingest stay); a rename is a removal and an addition. Hidden files (dot names) and symbolic links are skipped. The source's extension and pattern filters apply.
+
+A missing folder, a folder with no files, or a manifest that cannot be read is an error for that source and changes nothing, so an unmounted share cannot empty the repository.
+
+**Manifest.** An optional `manifest.json` at the folder's top level gives files their link on the site they came from; the link becomes the document's `web_url`, which Clara's citations open:
+
+```json
+{
+  "files": {
+    "Procedures/QP-01 Control of documents.pdf": {"url": "https://www.hiqms.com/..."}
+  }
+}
+```
+
+Keys are paths relative to the folder, `/`-separated and case-sensitive. Only `http://` and `https://` links are taken (others are ignored and logged). Files the manifest does not list have no link. Editing a link changes the document without reading the file again. The manifest itself is never a document.
+
 CLI: `flask --app wsgi sync [--source KEY [--library NAME]]`; `test-connection`, `list-fields` and `refresh-metadata` take `--source KEY` when there is more than one SharePoint source.
 
 ### Gatekeeper Authentication

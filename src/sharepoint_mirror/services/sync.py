@@ -25,7 +25,7 @@ from sharepoint_mirror.models import (
     SyncRun,
 )
 from sharepoint_mirror.models.folder import join_path
-from sharepoint_mirror.models.source import KIND_SHAREPOINT
+from sharepoint_mirror.models.source import KIND_FOLDER, KIND_SHAREPOINT
 from sharepoint_mirror.quickxorhash import quickxorhash
 from sharepoint_mirror.services.sharepoint import (
     DeltaTokenExpired,
@@ -63,30 +63,17 @@ class SyncStats:
         self.errors.extend(other.errors)
 
 
-class SyncService:
-    """Syncs one SharePoint source: its site's libraries, through Graph's delta feed."""
+class SourceFilters:
+    """A source's own filters (extensions, include paths, path patterns) and the global size
+    limit (Admin > Settings), shared by every kind of source."""
 
-    def __init__(
-        self,
-        source: Source,
-        sharepoint_client: SharePointClient | None = None,
-        storage_service: StorageService | None = None,
-    ):
-        """A sync of ``source``, signed in with its credential unless a client is given."""
-        from sharepoint_mirror.services.sources import client_for
-
+    def __init__(self, source: Source):
         self.source = source
-        self.sharepoint = sharepoint_client or client_for(source)
-        self.storage = storage_service or StorageService()
-
-        # The source's own filters, then the global limits (Admin > Settings)
         self.include_extensions = self._parse_extensions(source.setting("include_extensions"))
         self.exclude_extensions = self._parse_extensions(source.setting("exclude_extensions"))
         self.include_paths = self._parse_include_paths(source.setting("include_paths"))
         self.path_patterns = self._parse_path_patterns(source.setting("path_patterns"))
-        self.metadata_only = source.flag("metadata_only")
         self.max_file_size = current_app.config.get("SYNC_MAX_FILE_SIZE_MB", 100) * 1024 * 1024
-        self.verify_quickxor = current_app.config.get("SYNC_VERIFY_QUICKXOR_HASH", False)
         self.exclude_metadata_fields = self._parse_exclude_metadata_fields(
             current_app.config.get("SYNC_EXCLUDE_METADATA_FIELDS", "")
         )
@@ -205,22 +192,25 @@ class SyncService:
         """Check if a file should be processed. Returns (should_process, reason)."""
         if item.is_folder:
             return False, "folder"
+        return self.file_allowed(item.name, item.path, item.size)
 
+    def file_allowed(self, name: str, path: str, size: int | None) -> tuple[bool, str]:
+        """Whether a file passes the size limit and the source's filters, and why not."""
         # Check size
-        if item.size and item.size > self.max_file_size:
+        if size and size > self.max_file_size:
             return False, f"size exceeds {self.max_file_size // (1024 * 1024)}MB"
 
         # Check include paths
-        if not self._matches_include_paths(item.path):
+        if not self._matches_include_paths(path):
             return False, "path not in include paths"
 
         # Check path patterns
-        pattern_ok, pattern_reason = self._matches_path_patterns(item.path)
+        pattern_ok, pattern_reason = self._matches_path_patterns(path)
         if not pattern_ok:
             return False, pattern_reason
 
         # Check extension filters
-        name_lower = item.name.lower()
+        name_lower = name.lower()
         if self.include_extensions:
             if not any(name_lower.endswith(ext) for ext in self.include_extensions):
                 return False, "extension not in include list"
@@ -230,6 +220,25 @@ class SyncService:
                 return False, "extension in exclude list"
 
         return True, ""
+
+
+class SyncService(SourceFilters):
+    """Syncs one SharePoint source: its site's libraries, through Graph's delta feed."""
+
+    def __init__(
+        self,
+        source: Source,
+        sharepoint_client: SharePointClient | None = None,
+        storage_service: StorageService | None = None,
+    ):
+        """A sync of ``source``, signed in with its credential unless a client is given."""
+        from sharepoint_mirror.services.sources import client_for
+
+        super().__init__(source)
+        self.sharepoint = sharepoint_client or client_for(source)
+        self.storage = storage_service or StorageService()
+        self.metadata_only = source.flag("metadata_only")
+        self.verify_quickxor = current_app.config.get("SYNC_VERIFY_QUICKXOR_HASH", False)
 
     def sync_source(
         self,
@@ -968,6 +977,10 @@ def connector_for(source: Source, storage: StorageService):
     """The sync for a source of its kind."""
     if source.kind == KIND_SHAREPOINT:
         return SyncService(source, storage_service=storage)
+    if source.kind == KIND_FOLDER:
+        from sharepoint_mirror.services.folder_sync import FolderSync
+
+        return FolderSync(source, storage)
     raise ValueError(f"No connector for {source.kind} sources")
 
 

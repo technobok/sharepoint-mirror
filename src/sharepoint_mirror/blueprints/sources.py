@@ -66,7 +66,7 @@ def index() -> str:
 
 def enabled_kinds() -> list[str]:
     """The kinds a new source can have."""
-    return [KIND_SHAREPOINT]
+    return [KIND_SHAREPOINT, KIND_FOLDER]
 
 
 # --- sources ---------------------------------------------------------------------------------

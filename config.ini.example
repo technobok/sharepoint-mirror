@@ -14,7 +14,8 @@ PATH = instance/sharepoint_mirror.sqlite3
 [blobs]
 DIRECTORY = instance/blobs
 
-# Folder sources read directories under this root (mounted at /sources in Docker)
+# Folder sources read directories under this root. In Docker, set ROOT = /sources: the
+# compose file mounts the host's SOURCES_DIRECTORY (default ./sources) there, read-only.
 #[sources]
 #ROOT = instance/sources
 
