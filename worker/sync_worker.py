@@ -47,29 +47,34 @@ def run() -> None:
     """Main worker loop."""
     from sharepoint_mirror import create_app
 
-    app = create_app()
+    from sharepoint_mirror.services.app_settings import refresh_if_changed
 
-    interval: int = app.config["SYNC_INTERVAL"]
+    app = create_app()
 
     # Clean up any sync runs left running by a previous crash/kill
     with app.app_context():
         _recover_stuck_runs()
 
-    metadata_interval: int = app.config.get("METADATA_REFRESH_INTERVAL", 1800)
     last_metadata_refresh = 0.0
-    purge_after_days: int = app.config.get("PURGE_DELETED_AFTER_DAYS", 30)
     purge_interval = 86400.0
     last_purge = 0.0
 
     log.info(
         "Sync worker started (interval=%ds, metadata_refresh_interval=%ds, "
         "purge_deleted_after_days=%d)",
-        interval,
-        metadata_interval,
-        purge_after_days,
+        app.config["SYNC_INTERVAL"],
+        app.config["METADATA_REFRESH_INTERVAL"],
+        app.config["PURGE_DELETED_AFTER_DAYS"],
     )
 
     while _running:
+        with app.app_context():
+            # Settings saved on Admin > Settings apply from the next cycle, no restart.
+            if refresh_if_changed(app):
+                log.info("Settings changed on the admin page; reloaded")
+        interval: int = app.config["SYNC_INTERVAL"]
+        metadata_interval: int = app.config["METADATA_REFRESH_INTERVAL"]
+        purge_after_days: int = app.config["PURGE_DELETED_AFTER_DAYS"]
         with app.app_context():
             try:
                 from sharepoint_mirror.models import SyncRun

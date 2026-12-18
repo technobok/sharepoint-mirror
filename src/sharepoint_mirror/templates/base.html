@@ -27,7 +27,7 @@
             <ul id="nav-menu" class="nav-menu">
                 <li><a href="{{ url_for('documents.index') }}">Documents</a></li>
                 <li><a href="{{ url_for('sync.index') }}">Sync</a></li>
-                {% if is_admin %}<li><a href="{{ url_for('sql.index') }}">SQL</a></li>{% endif %}
+                {% if is_admin %}<li><a href="{{ url_for('admin.index') }}">Admin</a></li>{% endif %}
                 {% if g.user %}
                 <li><a href="{{ whoami_url() }}" title="Your account">{{ g.user.fullname or g.user.username }}</a></li>
                 {% endif %}

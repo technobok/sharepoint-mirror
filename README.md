@@ -92,12 +92,17 @@ DB_PATH = /path/to/gatekeeper/instance/gatekeeper.sqlite3
 
 Users log in via Gatekeeper's centralised login page (requires `server.login_url` to be set in Gatekeeper — see the [Gatekeeper README](../gatekeeper/README.md#centralised-sso-login)).
 
-Any signed-in user can browse documents and sync history. The SQL page and the sync buttons are for members of one Gatekeeper group, `clara-admin` by default:
+Only two Gatekeeper groups get in: the mirror holds every repository's documents, some of them limited to a group in Clara. `SUPPORT_GROUP` (`clara-support` by default) browses documents and sync history; `ADMIN_GROUP` (`clara-admin`) also gets the **Admin** area and the sync buttons:
 
 ```ini
 [access]
 ADMIN_GROUP = clara-admin
+SUPPORT_GROUP = clara-support
 ```
+
+### Admin
+
+**Admin** (admins only) holds **Settings** and the **SQL Query** page. Settings covers the access groups, the sync schedule (`SYNC_INTERVAL`, `METADATA_REFRESH_INTERVAL`), the purge window (`PURGE_DELETED_AFTER_DAYS`) and download limits (`SYNC_DOWNLOAD_TIMEOUT`, `SYNC_MAX_FILE_SIZE_MB`, `SYNC_VERIFY_QUICKXOR_HASH`, `SYNC_EXCLUDE_METADATA_FIELDS`). A saved setting is stored in the `app_setting` table and overrides config.ini, which only seeds the starting values; the web app and the sync worker reload it without a restart. Paths, Gatekeeper, server and proxy options stay in config.ini.
 
 ### Folders and paths
 

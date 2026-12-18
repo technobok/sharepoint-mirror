@@ -65,8 +65,10 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         SYNC_METADATA_ONLY=False,
         SYNC_VERIFY_QUICKXOR_HASH=False,
         SYNC_EXCLUDE_METADATA_FIELDS="",
-        # Gatekeeper group allowed to run SQL and start syncs
+        # Gatekeeper groups: admins get settings, SQL and syncs; support browses. Nobody
+        # else gets in.
         ADMIN_GROUP="clara-admin",
+        SUPPORT_GROUP="clara-support",
     )
 
     if test_config is None:
@@ -167,6 +169,9 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             if config.has_section("access"):
                 app.config["ADMIN_GROUP"] = config.get(
                     "access", "ADMIN_GROUP", fallback="clara-admin"
+                )
+                app.config["SUPPORT_GROUP"] = config.get(
+                    "access", "SUPPORT_GROUP", fallback="clara-support"
                 )
 
             if config.has_section("proxy"):
@@ -278,8 +283,9 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     app.register_blueprint(sync.bp)
     app.register_blueprint(viewer.bp)
 
-    from sharepoint_mirror.blueprints import sql
+    from sharepoint_mirror.blueprints import admin, sql
 
+    app.register_blueprint(admin.bp)
     app.register_blueprint(sql.bp)
 
     # Initialize Gatekeeper client (if configured)
@@ -332,14 +338,28 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         # Check schema version matches expected (from migration files)
         # Skip when running migrate-db or init-db to avoid a catch-22
         cli_cmd = sys.argv[-1] if sys.argv else ""
-        if cli_cmd not in ("migrate-db", "init-db"):
-            migrations_dir = project_root / "database" / "migrations"
-            expected = get_expected_schema_version(migrations_dir)
-            current = get_schema_version()
-            if expected and current < expected:
-                raise RuntimeError(
-                    f"Database schema is at version {current} but version {expected} is required. "
-                    f"Back up your database and run: flask --app wsgi migrate-db"
-                )
+        migrations_dir = project_root / "database" / "migrations"
+        expected = get_expected_schema_version(migrations_dir)
+        current = get_schema_version()
+        if cli_cmd not in ("migrate-db", "init-db") and expected and current < expected:
+            raise RuntimeError(
+                f"Database schema is at version {current} but version {expected} is required. "
+                f"Back up your database and run: flask --app wsgi migrate-db"
+            )
+
+        # Settings edited on Admin > Settings override config.ini (not while migrating: the
+        # tables may still have their old shape).
+        if current >= expected:
+            from sharepoint_mirror.services.app_settings import load_settings, seed_settings
+
+            seed_settings(app)
+            load_settings(app)
+
+    @app.before_request
+    def refresh_settings() -> None:
+        """Pick up settings another process saved since this one loaded them."""
+        from sharepoint_mirror.services.app_settings import refresh_if_changed
+
+        refresh_if_changed(app)
 
     return app

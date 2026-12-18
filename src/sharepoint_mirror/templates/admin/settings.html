@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+
+{% block title %}Settings - Admin - SharePoint Mirror{% endblock %}
+
+{% block content %}
+<nav aria-label="breadcrumb">
+    <ul>
+        <li><a href="{{ url_for('admin.index') }}">Admin</a></li>
+        <li>Settings</li>
+    </ul>
+</nav>
+
+<h2>Settings</h2>
+<p><small>A saved setting applies to the web app at once and to the sync worker before its next sync;
+    no restart is needed. Values stored here override config.ini, which only provided the starting values.
+    Paths, Gatekeeper and server options stay in config.ini.</small></p>
+
+<form method="post" class="settings-form">
+    {% for cat_key, cat_label in category_labels.items() %}
+    {% if cat_key in by_category %}
+    <h3>{{ cat_label }}</h3>
+    {% for key, meta in by_category[cat_key] %}
+    {% set value = values.get(key, '') %}
+    {% set invalid = key == invalid_key %}
+    <label>
+        <span class="setting-key">{{ key }}</span>
+        {% if meta.value_type == 'bool' %}
+        <input type="checkbox" name="{{ key }}" value="true" {% if value|lower in ('true', '1', 'yes', 'on') %}checked{% endif %}>
+        {% elif meta.value_type == 'choice' %}
+        <select name="{{ key }}"{% if invalid %} aria-invalid="true"{% endif %}>
+            {% for choice in meta.choices %}
+            <option value="{{ choice }}"{% if value == choice %} selected{% endif %}>{{ choice }}</option>
+            {% endfor %}
+        </select>
+        {% elif meta.value_type == 'int' %}
+        <input type="number" name="{{ key }}" value="{{ value }}" step="1" min="{{ meta.get('min', 0) }}"{% if invalid %} aria-invalid="true"{% endif %}>
+        {% elif meta.value_type == 'secret' %}
+        <input type="password" name="{{ key }}" value="" autocomplete="new-password"
+               placeholder="{{ 'Stored; leave blank to keep it' if value else 'Not set' }}">
+        {% else %}
+        <input type="text" name="{{ key }}" value="{{ value }}"{% if invalid %} aria-invalid="true"{% endif %}>
+        {% endif %}
+        <small>{{ meta.description }}
+            {% if stored.get(key) %}<br><span class="setting-changed">Last set by {{ stored[key].updated_by }}, {{ stored[key].updated_at|localdatetime }}</span>{% endif %}
+        </small>
+    </label>
+    {% endfor %}
+    {% endif %}
+    {% endfor %}
+
+    <button type="submit">Save</button>
+</form>
+{% endblock %}

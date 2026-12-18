@@ -500,3 +500,20 @@ header nav .brand { white-space: nowrap; }
 
     header nav ul.nav-menu li > button { width: 100%; justify-content: center; }
 }
+
+/* Admin landing card grid (as in aichat-clara and clara-ingest) */
+.admin-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+    gap: 1rem;
+}
+.admin-cards article { display: flex; flex-direction: column; }
+.admin-cards article header { display: flex; align-items: center; gap: 0.5rem; }
+.admin-cards article p { flex: 1; }
+.card-icon { width: 24px; height: 24px; }
+/* SVG icons loaded as <img> render black; invert for dark mode */
+[data-theme="dark"] .card-icon { filter: invert(1); }
+
+.settings-form label { margin-bottom: 1rem; }
+.settings-form .setting-key { font-family: var(--pico-font-family-monospace); font-weight: 600; }
+.settings-form .setting-changed { color: var(--pico-muted-color); }

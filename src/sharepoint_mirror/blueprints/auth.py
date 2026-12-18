@@ -35,10 +35,10 @@ def _is_htmx() -> bool:
 
 
 def login_required(view: Callable[..., Any]) -> Callable[..., Any]:
-    """Decorator that redirects anonymous users to the login page.
+    """Decorator for every page: anonymous users go to the login page (401 for HTMX
+    requests), and only ADMIN_GROUP and SUPPORT_GROUP get in.
 
-    When Gatekeeper is not configured, all requests pass through
-    (open access). Returns 401 for HTMX requests instead of redirecting.
+    When Gatekeeper is not configured, all requests pass through (open access).
     """
 
     @functools.wraps(view)
@@ -50,13 +50,33 @@ def login_required(view: Callable[..., Any]) -> Callable[..., Any]:
             if _is_htmx():
                 return "", 401
             return redirect(url_for("auth.login", next=request.url))
+        if not is_support():
+            return BACK_OFFICE_ONLY
         return view(*args, **kwargs)
 
     return wrapped_view
 
 
+BACK_OFFICE_ONLY = (
+    "SharePoint Mirror is open to the Clara admin and support groups only.",
+    403,
+)
+
+
+def is_support() -> bool:
+    """Whether the current user may use the app at all: ADMIN_GROUP or SUPPORT_GROUP. The
+    mirror holds every repository's documents, some limited to a group in Clara."""
+    if not current_app.config.get("GATEKEEPER_CLIENT"):
+        return True
+    user = g.get("user")
+    return user is not None and (
+        user.in_group(current_app.config["ADMIN_GROUP"])
+        or user.in_group(current_app.config["SUPPORT_GROUP"])
+    )
+
+
 def is_admin() -> bool:
-    """Whether the current user may run SQL and start syncs (a member of ADMIN_GROUP).
+    """Whether the current user may change settings, run SQL and start syncs (ADMIN_GROUP).
 
     Without Gatekeeper the app is open to everyone, as login_required is.
     """

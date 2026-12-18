@@ -26,6 +26,8 @@ SITE_PATH = /sites/Documents
 # LIBRARY_NAME = Documents
 
 [sync]
+# The schedule, purge and download settings below only seed Admin > Settings at the first
+# start; change them there afterwards.
 # Background sync interval in seconds (default 300)
 # INTERVAL = 300
 # Metadata refresh interval in seconds (default 1800, 0 = disabled)
@@ -79,10 +81,12 @@ MAX_FILE_SIZE_MB = 100
 # URL = https://auth.internal.example.com
 # API_KEY = gk_...
 
-# Gatekeeper group whose members may use the SQL page and start syncs.
-# Everyone else who can sign in may browse documents and sync history.
+# Gatekeeper groups (seed values: Admin > Settings holds them after the first start).
+# ADMIN_GROUP: the Admin area (settings, SQL) and starting syncs. SUPPORT_GROUP: browsing
+# documents and sync history. Nobody else can use the app.
 #[access]
 #ADMIN_GROUP = clara-admin
+#SUPPORT_GROUP = clara-support
 
 # Override proxy header trust levels (ProxyFix is always enabled with all=1).
 # Set to 0 to disable trusting a specific header.

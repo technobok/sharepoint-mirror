@@ -9,13 +9,15 @@ CREATE TABLE IF NOT EXISTS db_metadata (
     value TEXT NOT NULL
 );
 
-INSERT OR IGNORE INTO db_metadata (key, value) VALUES ('schema_version', '8');
+INSERT OR IGNORE INTO db_metadata (key, value) VALUES ('schema_version', '9');
 
--- Application settings
+-- Settings an admin edits on Admin > Settings. A row overrides the config.ini value of the
+-- same key; rows are seeded from config at startup.
 CREATE TABLE IF NOT EXISTS app_setting (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL,
-    description TEXT
+    updated_at TEXT NOT NULL,
+    updated_by TEXT NOT NULL        -- username, or 'config.ini' when seeded
 );
 
 -- File blobs (deduplicated content-addressed storage)
@@ -188,6 +190,3 @@ CREATE INDEX IF NOT EXISTS idx_docmeta_field ON document_metadata(field_name);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_docmeta_doc_field_value
     ON document_metadata(document_id, field_name, field_value);
 
--- Default app settings
-INSERT OR IGNORE INTO app_setting (key, value, description) VALUES
-    ('sync_in_progress', '0', 'Flag to prevent concurrent syncs');
