@@ -61,18 +61,19 @@ class SharePointClient:
 
     def __init__(
         self,
-        tenant_id: str | None = None,
-        client_id: str | None = None,
-        client_secret: str | None = None,
-        site_hostname: str | None = None,
-        site_path: str | None = None,
+        tenant_id: str,
+        client_id: str,
+        client_secret: str,
+        site_hostname: str,
+        site_path: str,
     ):
-        """Initialize SharePoint client."""
-        self.tenant_id = tenant_id or current_app.config["SHAREPOINT_TENANT_ID"]
-        self.client_id = client_id or current_app.config["SHAREPOINT_CLIENT_ID"]
-        self.client_secret = client_secret or current_app.config["SHAREPOINT_CLIENT_SECRET"]
-        self.site_hostname = site_hostname or current_app.config["SHAREPOINT_SITE_HOSTNAME"]
-        self.site_path = site_path or current_app.config["SHAREPOINT_SITE_PATH"]
+        """A client for one site, signed in with one app registration (a source's
+        credential: see services/sources.client_for)."""
+        self.tenant_id = tenant_id
+        self.client_id = client_id
+        self.client_secret = client_secret
+        self.site_hostname = site_hostname
+        self.site_path = site_path
 
         self._access_token: str | None = None
         self._token_expires_at: datetime | None = None

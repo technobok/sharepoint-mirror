@@ -41,11 +41,14 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         SECRET_KEY="dev",
         DATABASE_PATH=str(instance_path / "sharepoint_mirror.sqlite3"),
         BLOBS_DIRECTORY=str(instance_path / "blobs"),
+        # Folder sources read directories under this root (/sources in Docker)
+        SOURCES_ROOT=str(instance_path / "sources"),
         HOST="0.0.0.0",
         PORT=5001,
         DEV_HOST="127.0.0.1",
         DEV_PORT=5001,
-        # SharePoint defaults
+        # config.ini's SharePoint site and [sync] filters only seed the first source and
+        # its credential (Admin > Sources); they are not read after that.
         SHAREPOINT_TENANT_ID="",
         SHAREPOINT_CLIENT_ID="",
         SHAREPOINT_CLIENT_SECRET="",
@@ -101,6 +104,12 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                     if not os.path.isabs(db_path):
                         db_path = str(project_root / db_path)
                     app.config["DATABASE_PATH"] = db_path
+
+            if config.has_option("sources", "ROOT"):
+                sources_root = config.get("sources", "ROOT")
+                if not os.path.isabs(sources_root):
+                    sources_root = str(project_root / sources_root)
+                app.config["SOURCES_ROOT"] = sources_root
 
             if config.has_section("blobs"):
                 if config.has_option("blobs", "DIRECTORY"):
@@ -198,12 +207,6 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             x_prefix=app.config.get("PROXY_X_PREFIX", 1),
         )
 
-    # Validate configuration
-    if app.config["SYNC_METADATA_ONLY"] and app.config["SYNC_VERIFY_QUICKXOR_HASH"]:
-        raise ValueError(
-            "Configuration error: METADATA_ONLY and VERIFY_QUICKXOR_HASH cannot both be enabled."
-        )
-
     # Configure logging for the web app
     logging.basicConfig(
         level=logging.INFO,
@@ -283,9 +286,10 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     app.register_blueprint(sync.bp)
     app.register_blueprint(viewer.bp)
 
-    from sharepoint_mirror.blueprints import admin, sql
+    from sharepoint_mirror.blueprints import admin, sources, sql
 
     app.register_blueprint(admin.bp)
+    app.register_blueprint(sources.bp)
     app.register_blueprint(sql.bp)
 
     # Initialize Gatekeeper client (if configured)
@@ -354,6 +358,11 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
 
             seed_settings(app)
             load_settings(app)
+
+            # Once: config.ini's SharePoint site becomes the first source.
+            from sharepoint_mirror.services.sources import seed_from_config
+
+            seed_from_config(app)
 
     @app.before_request
     def refresh_settings() -> None:

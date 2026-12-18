@@ -517,3 +517,9 @@ header nav .brand { white-space: nowrap; }
 .settings-form label { margin-bottom: 1rem; }
 .settings-form .setting-key { font-family: var(--pico-font-family-monospace); font-weight: 600; }
 .settings-form .setting-changed { color: var(--pico-muted-color); }
+
+/* Admin > Sources */
+.source-actions form { display: inline; margin: 0; }
+.source-actions button, .source-actions [role="button"] {
+    width: auto; margin: 0 0.25rem 0.25rem 0; padding: 0.2rem 0.6rem;
+}

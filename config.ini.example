@@ -14,6 +14,13 @@ PATH = instance/sharepoint_mirror.sqlite3
 [blobs]
 DIRECTORY = instance/blobs
 
+# Folder sources read directories under this root (mounted at /sources in Docker)
+#[sources]
+#ROOT = instance/sources
+
+# Read once, at the first start after migration 010: this site and its credentials become
+# the source "hearing-care" on Admin > Sources, with the [sync] filters below. Configure
+# sources there afterwards and remove these keys.
 [sharepoint]
 # Azure AD App Registration credentials
 TENANT_ID = your-tenant-id

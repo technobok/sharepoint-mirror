@@ -8,7 +8,7 @@ from werkzeug.wrappers import Response
 
 from sharepoint_mirror.blueprints.auth import admin_required, login_required
 from sharepoint_mirror.models import Document, SyncEvent, SyncRun
-from sharepoint_mirror.services import SyncService
+from sharepoint_mirror.services import SyncRunner
 
 logger = logging.getLogger(__name__)
 
@@ -73,7 +73,7 @@ def trigger() -> str | Response:
     full_sync = request.form.get("full", "0") == "1"
 
     try:
-        service = SyncService()
+        service = SyncRunner()
 
         # Check if already running
         if SyncRun.is_sync_in_progress():
@@ -147,7 +147,7 @@ def refresh_metadata() -> str | Response:
 
     def run_refresh() -> None:
         with app.app_context():
-            service = SyncService()
+            service = SyncRunner()
             service.run_metadata_refresh()
 
     logger.info("Metadata refresh triggered via web UI (%d documents)", len(docs))
@@ -185,7 +185,7 @@ def refresh_metadata_status() -> str:
 @login_required
 def status() -> str:
     """Get current sync status (HTMX endpoint)."""
-    service = SyncService()
+    service = SyncRunner()
     status = service.get_status()
 
     return render_template(

@@ -1,4 +1,4 @@
-"""Background sync worker — runs SharePoint sync on a periodic schedule."""
+"""Background sync worker — syncs every enabled source on a periodic schedule."""
 
 import logging
 import signal
@@ -78,13 +78,13 @@ def run() -> None:
         with app.app_context():
             try:
                 from sharepoint_mirror.models import SyncRun
-                from sharepoint_mirror.services.sync import SyncService
+                from sharepoint_mirror.services.sync import SyncRunner
 
                 if SyncRun.is_sync_in_progress():
                     log.info("Sync already in progress, skipping")
                 else:
                     log.info("Starting sync")
-                    service = SyncService()
+                    service = SyncRunner()
                     run_result = service.run_sync()
                     log.info(
                         "Sync completed: added=%d, modified=%d, removed=%d",

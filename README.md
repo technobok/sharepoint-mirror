@@ -62,11 +62,17 @@ make run
 
 Copy `config.ini.example` to `instance/config.ini` (checked first) or `config.ini` in the project root (fallback) and fill in the sections:
 
-### SharePoint Credentials
+### Sources and credentials
 
-Register an app in Azure AD with `Sites.Read.All` application permission:
+What the mirror copies is configured on **Admin > Sources** (admins only):
+
+- **Sources** — a SharePoint site (optionally one library) with its own include paths, path patterns, extension filters and metadata-only mode; later also a folder. Each has a key, fixed once created, that names it in clara-ingest (each source's default repositories). One sync reads every enabled source: a source that fails is shown on the page with its error and named in the sync run, and the others go on. Disabling a source removes its documents at the next sync (their content goes after the purge window); enabling it again reads it afresh. A library can belong to one source only. **Sync now** syncs one source in the background.
+- **Credentials** — Entra app registrations (tenant id, client id, client secret) with the `Sites.Read.All` application permission (or `Sites.Selected` granted per site). Several sources can share one, so a new secret is entered once. The secret is never shown; leaving it blank keeps it.
+
+At the first start after migration 010, config.ini's `[sharepoint]` site and credentials and its `[sync]` filters become the credential "Hearing care" and the source `hearing-care`, which takes every existing library. After that those config.ini keys are not read: remove them.
 
 ```ini
+# Seed values for the first source (read once)
 [sharepoint]
 TENANT_ID = your-tenant-id
 CLIENT_ID = your-client-id
@@ -75,6 +81,8 @@ SITE_HOSTNAME = contoso.sharepoint.com
 SITE_PATH = /sites/Documents
 # LIBRARY_NAME = Documents  # optional, omit to sync all libraries
 ```
+
+CLI: `flask --app wsgi sync [--source KEY [--library NAME]]`; `test-connection`, `list-fields` and `refresh-metadata` take `--source KEY` when there is more than one SharePoint source.
 
 ### Gatekeeper Authentication
 
@@ -102,7 +110,7 @@ SUPPORT_GROUP = clara-support
 
 ### Admin
 
-**Admin** (admins only) holds **Settings** and the **SQL Query** page. Settings covers the access groups, the sync schedule (`SYNC_INTERVAL`, `METADATA_REFRESH_INTERVAL`), the purge window (`PURGE_DELETED_AFTER_DAYS`) and download limits (`SYNC_DOWNLOAD_TIMEOUT`, `SYNC_MAX_FILE_SIZE_MB`, `SYNC_VERIFY_QUICKXOR_HASH`, `SYNC_EXCLUDE_METADATA_FIELDS`). A saved setting is stored in the `app_setting` table and overrides config.ini, which only seeds the starting values; the web app and the sync worker reload it without a restart. Paths, Gatekeeper, server and proxy options stay in config.ini.
+**Admin** (admins only) holds **Settings**, **Sources** and the **SQL Query** page. Settings covers the access groups, the sync schedule (`SYNC_INTERVAL`, `METADATA_REFRESH_INTERVAL`), the purge window (`PURGE_DELETED_AFTER_DAYS`) and download limits (`SYNC_DOWNLOAD_TIMEOUT`, `SYNC_MAX_FILE_SIZE_MB`, `SYNC_VERIFY_QUICKXOR_HASH`, `SYNC_EXCLUDE_METADATA_FIELDS`). A saved setting is stored in the `app_setting` table and overrides config.ini, which only seeds the starting values; the web app and the sync worker reload it without a restart. Paths, Gatekeeper, server and proxy options stay in config.ini.
 
 ### Folders and paths
 
@@ -110,37 +118,7 @@ Folders are stored by SharePoint item id, and each document records its containi
 
 ### Sync Filtering
 
-```ini
-[sync]
-# Background sync interval in seconds (default 300)
-# INTERVAL = 300
-MAX_FILE_SIZE_MB = 100
-
-# Filter by extension
-# INCLUDE_EXTENSIONS = .pdf,.docx,.xlsx
-# EXCLUDE_EXTENSIONS = .exe,.zip
-
-# Filter by path prefix (boundary-aware)
-# INCLUDE_PATHS =
-#     /Projects/Active
-#     /Reports/2024
-
-# Glob patterns (first-match-wins, ! prefix = exclude)
-# PATH_PATTERNS =
-#     *.pdf
-#     *.docx
-#     !**/~$*
-#     !**/drafts/**
-
-# Record metadata without downloading content
-# METADATA_ONLY = False
-
-# Verify file integrity using QuickXorHash
-# VERIFY_QUICKXOR_HASH = False
-
-# Exclude specific SharePoint metadata fields (merged with built-in defaults)
-# EXCLUDE_METADATA_FIELDS = SomeInternalField,AnotherField
-```
+Each source has its own filters (Admin > Sources): extensions to include or exclude, path prefixes (boundary-aware: `/Projects/Active` matches `/Projects/Active/file.pdf`, not `/Projects/ActiveOld/file.pdf`), and glob patterns (first match wins, `!` excludes, `**` recursive; with any include pattern, unmatched files are left out). Before migration 010 they were the `[sync]` keys `INCLUDE_EXTENSIONS`, `EXCLUDE_EXTENSIONS`, `INCLUDE_PATHS`, `PATH_PATTERNS` and `METADATA_ONLY`, which now only seed the first source. The size limit and the QuickXorHash check apply to every source (Admin > Settings).
 
 ## Make Targets
 

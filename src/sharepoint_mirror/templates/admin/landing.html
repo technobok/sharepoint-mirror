@@ -13,6 +13,14 @@
     </article>
     <article>
         <header>
+            <img src="{{ url_for('static', filename='icons/folder.svg') }}" class="card-icon" alt="">
+            <strong>Sources</strong>
+        </header>
+        <p>The SharePoint sites and folders the mirror copies documents from, and the credentials it signs in with.</p>
+        <a href="{{ url_for('sources.index') }}" role="button" class="outline">Open</a>
+    </article>
+    <article>
+        <header>
             <img src="{{ url_for('static', filename='icons/database.svg') }}" class="card-icon" alt="">
             <strong>SQL Query</strong>
         </header>

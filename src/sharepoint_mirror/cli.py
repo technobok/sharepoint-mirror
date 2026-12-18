@@ -8,25 +8,49 @@ import click
 from flask import Flask, current_app
 
 
+def sharepoint_source(key: str | None):
+    """The SharePoint source named by ``key``, or the only one; exits with a message otherwise."""
+    from sharepoint_mirror.models import Source
+    from sharepoint_mirror.models.source import KIND_SHAREPOINT
+
+    candidates = [s for s in Source.get_all() if s.kind == KIND_SHAREPOINT]
+    if key is not None:
+        candidates = [s for s in candidates if s.key == key]
+        if not candidates:
+            click.echo(f"No SharePoint source {key}.", err=True)
+            raise SystemExit(1)
+    if len(candidates) != 1:
+        keys = ", ".join(s.key for s in candidates) or "none"
+        click.echo(f"Name a SharePoint source with --source (there are: {keys}).", err=True)
+        raise SystemExit(1)
+    return candidates[0]
+
+
 def register_cli_commands(app: Flask) -> None:
     """Register CLI commands with the Flask app."""
 
     @app.cli.command("sync")
     @click.option("--full", is_flag=True, help="Force full sync (ignore delta tokens)")
     @click.option("--dry-run", is_flag=True, help="Preview changes without making them")
-    @click.option("--library", "-l", help="Specific library to sync")
+    @click.option("--source", "-s", "source_key", help="Only this source (by key)")
+    @click.option("--library", "-l", help="Specific library to sync (with --source)")
     @click.option("--verbose", "-v", is_flag=True, help="Enable verbose logging")
-    def sync_command(full: bool, dry_run: bool, library: str | None, verbose: bool) -> None:
-        """Synchronize documents from SharePoint."""
+    def sync_command(
+        full: bool, dry_run: bool, source_key: str | None, library: str | None, verbose: bool
+    ) -> None:
+        """Synchronize documents from every enabled source (or one)."""
         if verbose:
             logging.basicConfig(level=logging.DEBUG, stream=sys.stdout)
         else:
             logging.basicConfig(level=logging.INFO, stream=sys.stdout)
 
-        from sharepoint_mirror.services import SyncService
+        from sharepoint_mirror.services import SyncRunner
 
+        if library and not source_key:
+            click.echo("--library needs --source.", err=True)
+            sys.exit(1)
         try:
-            service = SyncService()
+            service = SyncRunner()
 
             if dry_run:
                 click.echo("DRY RUN - No changes will be made")
@@ -35,6 +59,7 @@ def register_cli_commands(app: Flask) -> None:
             sync_run = service.run_sync(
                 full_sync=full,
                 dry_run=dry_run,
+                source_key=source_key,
                 library_name=library,
             )
 
@@ -46,6 +71,8 @@ def register_cli_commands(app: Flask) -> None:
             click.echo(f"  Unchanged: {sync_run.files_unchanged}")
             click.echo(f"  Skipped:   {sync_run.files_skipped}")
             click.echo(f"  Downloaded: {_format_size(sync_run.bytes_downloaded)}")
+            if sync_run.error_message:
+                click.echo(f"  Failed:    {sync_run.error_message}")
 
         except RuntimeError as e:
             click.echo(f"Error: {e}", err=True)
@@ -57,10 +84,9 @@ def register_cli_commands(app: Flask) -> None:
     @app.cli.command("status")
     def status_command() -> None:
         """Show sync status and statistics."""
-        from sharepoint_mirror.services import SyncService
+        from sharepoint_mirror.services import SyncRunner
 
-        service = SyncService()
-        status = service.get_status()
+        status = SyncRunner().get_status()
 
         click.echo("SharePoint Mirror Status")
         click.echo("=" * 40)
@@ -235,16 +261,20 @@ def register_cli_commands(app: Flask) -> None:
         )
 
     @app.cli.command("list-fields")
-    @click.option("--library", "-l", help="Specific library (default: all)")
+    @click.option("--source", "-s", "source_key", help="SharePoint source (needed if several)")
+    @click.option("--library", "-l", help="Specific library (default: the source's)")
     @click.option("--include-hidden", is_flag=True, help="Include hidden columns")
-    def list_fields_command(library: str | None, include_hidden: bool) -> None:
+    def list_fields_command(
+        source_key: str | None, library: str | None, include_hidden: bool
+    ) -> None:
         """List custom metadata fields defined on SharePoint document libraries."""
-        from sharepoint_mirror.services import SharePointClient
         from sharepoint_mirror.services.sharepoint import Drive
+        from sharepoint_mirror.services.sources import client_for
 
+        source = sharepoint_source(source_key)
         try:
-            client = SharePointClient()
-            library_name = library or current_app.config.get("SHAREPOINT_LIBRARY_NAME", "")
+            client = client_for(source)
+            library_name = library or source.setting("library")
 
             drives: list[Drive]
             if library_name:
@@ -289,10 +319,13 @@ def register_cli_commands(app: Flask) -> None:
             sys.exit(1)
 
     @app.cli.command("refresh-metadata")
+    @click.option("--source", "-s", "source_key", help="SharePoint source (needed if several)")
     @click.option("--library", "-l", help="Limit to a specific library")
     @click.option("--verbose", "-v", is_flag=True, help="Show each document being processed")
-    def refresh_metadata_command(library: str | None, verbose: bool) -> None:
-        """Re-fetch custom metadata (listItem.fields) for all synced documents."""
+    def refresh_metadata_command(
+        source_key: str | None, library: str | None, verbose: bool
+    ) -> None:
+        """Re-fetch custom metadata (listItem.fields) for a source's synced documents."""
         if verbose:
             logging.basicConfig(level=logging.DEBUG, stream=sys.stdout)
         else:
@@ -301,10 +334,14 @@ def register_cli_commands(app: Flask) -> None:
         from sharepoint_mirror.models import Document, Drive
         from sharepoint_mirror.services import SyncService
 
+        source = sharepoint_source(source_key)
         try:
-            service = SyncService()
+            service = SyncService(source)
 
-            docs = Document.get_all(include_deleted=False)
+            own = set(source.drive_ids())
+            docs = [
+                d for d in Document.get_all(include_deleted=False) if d.sharepoint_drive_id in own
+            ]
 
             # Filter by library if specified
             if library:
@@ -338,13 +375,15 @@ def register_cli_commands(app: Flask) -> None:
             sys.exit(1)
 
     @app.cli.command("test-connection")
-    def test_connection_command() -> None:
-        """Test SharePoint connection."""
-        from sharepoint_mirror.services import SharePointClient
+    @click.option("--source", "-s", "source_key", help="SharePoint source (needed if several)")
+    def test_connection_command(source_key: str | None) -> None:
+        """Test a SharePoint source's connection."""
+        from sharepoint_mirror.services.sources import client_for
 
-        click.echo("Testing SharePoint connection...")
+        source = sharepoint_source(source_key)
+        click.echo(f"Testing the connection of {source.name}...")
         try:
-            client = SharePointClient()
+            client = client_for(source)
             info = client.test_connection()
 
             click.echo()

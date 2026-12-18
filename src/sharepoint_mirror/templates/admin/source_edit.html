@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}{{ source.name if source else 'New source' }} - Sources - Admin - SharePoint Mirror{% endblock %}
+{% block content %}
+<nav aria-label="breadcrumb">
+    <ul>
+        <li><a href="{{ url_for('admin.index') }}">Admin</a></li>
+        <li><a href="{{ url_for('sources.index') }}">Sources</a></li>
+        <li>{{ source.name if source else 'New ' ~ kind_label|lower }}</li>
+    </ul>
+</nav>
+
+<h2>{% if source %}{{ source.name }} <code>{{ source.key }}</code>{% else %}New {{ kind_label|lower }}{% endif %}</h2>
+
+<form method="post" class="settings-form">
+    {% if not source %}
+    <label><span class="setting-key">Key</span>
+        <input type="text" name="key" value="{{ form.get('key', '') }}" required
+               pattern="[a-z0-9]+(-[a-z0-9]+)*" maxlength="40" placeholder="people-and-culture">
+        <small>Lower-case words joined by hyphens. Names the source in Clara Ingest; fixed once created.</small>
+    </label>
+    {% endif %}
+    <label><span class="setting-key">Name</span>
+        <input type="text" name="name" value="{{ form.get('name', '') }}" required>
+    </label>
+    <label>
+        <input type="checkbox" name="enabled" value="1" {% if form.get('enabled') %}checked{% endif %}>
+        Enabled <small>(a disabled source's documents are removed at the next sync)</small>
+    </label>
+
+    {% if kind == 'sharepoint' %}
+    <label><span class="setting-key">Credential</span>
+        <select name="credential_id" required>
+            <option value="">Choose…</option>
+            {% for c in credentials %}
+            <option value="{{ c.id }}" {% if form.get('credential_id') == c.id|string %}selected{% endif %}>{{ c.name }}</option>
+            {% endfor %}
+        </select>
+        <small>The app registration to sign in with (<a href="{{ url_for('sources.credential') }}">add one</a>).</small>
+    </label>
+    <label><span class="setting-key">Site host name</span>
+        <input type="text" name="site_hostname" value="{{ form.get('site_hostname', '') }}" required placeholder="contoso.sharepoint.com">
+    </label>
+    <label><span class="setting-key">Site path</span>
+        <input type="text" name="site_path" value="{{ form.get('site_path', '') }}" required placeholder="/sites/Documents">
+    </label>
+    <label><span class="setting-key">Library</span>
+        <input type="text" name="library" value="{{ form.get('library', '') }}" placeholder="Blank: every library">
+        <small>One document library by name, or blank for all of the site's. A library can belong to one source only.</small>
+    </label>
+    <label><span class="setting-key">Include paths</span>
+        <textarea name="include_paths" rows="3" placeholder="/Projects/Active">{{ form.get('include_paths', '') }}</textarea>
+        <small>One per line; only files under these paths are synced (blank: everything).</small>
+    </label>
+    {% endif %}
+
+    <label><span class="setting-key">Path patterns</span>
+        <textarea name="path_patterns" rows="3" placeholder="*.pdf&#10;!**/drafts/**">{{ form.get('path_patterns', '') }}</textarea>
+        <small>Glob patterns, one per line, first match wins; <code>!</code> excludes. With any include pattern, unmatched files are left out.</small>
+    </label>
+    <label><span class="setting-key">Include extensions</span>
+        <input type="text" name="include_extensions" value="{{ form.get('include_extensions', '') }}" placeholder=".pdf, .docx">
+    </label>
+    <label><span class="setting-key">Exclude extensions</span>
+        <input type="text" name="exclude_extensions" value="{{ form.get('exclude_extensions', '') }}" placeholder=".exe, .zip">
+    </label>
+
+    {% if kind == 'sharepoint' %}
+    <label>
+        <input type="checkbox" name="metadata_only" value="1" {% if form.get('metadata_only') %}checked{% endif %}>
+        Metadata only <small>(record documents without downloading them: to explore a site before setting its filters)</small>
+    </label>
+    {% endif %}
+
+    <button type="submit">Save</button>
+    <a href="{{ url_for('sources.index') }}" role="button" class="outline secondary">Cancel</a>
+</form>
+{% endblock %}

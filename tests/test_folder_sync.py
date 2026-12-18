@@ -6,9 +6,10 @@ so the mirror rebuilds paths from the parent chain.
 
 import pytest
 
-from sharepoint_mirror.models import Document, Folder, SyncEvent
+from sharepoint_mirror.models import Document, Folder, Source, SyncEvent
+from sharepoint_mirror.models.source import KIND_SHAREPOINT
 from sharepoint_mirror.services.storage import StorageService
-from sharepoint_mirror.services.sync import SyncService
+from sharepoint_mirror.services.sync import SyncRunner, SyncService
 
 from .conftest import DRIVE, FakeSharePoint, deleted, item
 
@@ -27,13 +28,18 @@ def graph() -> FakeSharePoint:
     return FakeSharePoint()
 
 
-def sync(graph: FakeSharePoint, *pages, **config):
-    from flask import current_app
-
-    current_app.config.update(config)
+def sync(graph: FakeSharePoint, *pages, **settings):
+    """Sync the pages through a SharePoint source with ``settings`` (its filters)."""
+    source = Source.get_by_key("site") or Source.create(
+        "site", KIND_SHAREPOINT, "Site", {"site_hostname": "x", "site_path": "/s"}, "test"
+    )
+    source = source.update(source.name, source.settings | settings, None, True, "test")
     graph.pages.extend(pages)
-    service = SyncService(sharepoint_client=graph, storage_service=StorageService())
-    return service.run_sync()
+    runner = SyncRunner(
+        connector=lambda src, storage: SyncService(src, graph, storage),
+        storage_service=StorageService(),
+    )
+    return runner.run_sync()
 
 
 def doc(item_id: str) -> Document:
@@ -76,7 +82,7 @@ def test_a_folder_rename_moves_files_the_feed_did_not_resend(app, graph):
 
 def test_a_folder_moved_out_of_include_paths_removes_its_files(app, graph):
     with app.app_context():
-        sync(graph, TREE, SYNC_INCLUDE_PATHS="/A")
+        sync(graph, TREE, include_paths="/A")
         assert not doc("d1").is_deleted
         run = sync(graph, [item("fa", "Archive", "root", folder=True)])
         assert doc("d1").is_deleted

@@ -99,10 +99,15 @@ def test_the_settings_page_lists_every_setting(app, client) -> None:
         assert key in page
 
 
-def test_migration_009_gives_the_settings_table_its_new_shape(app) -> None:
+def test_migration_009_gives_the_settings_table_its_new_shape(app, tmp_path) -> None:
+    import shutil
     from pathlib import Path
 
     from sharepoint_mirror.db import get_db, get_schema_version, migrate_db
+
+    only_009 = tmp_path / "migrations"
+    only_009.mkdir()
+    shutil.copy(Path(__file__).parent.parent / "database" / "migrations" / "009_app_setting.sql", only_009)
 
     with app.app_context():
         db = get_db()
@@ -112,7 +117,7 @@ def test_migration_009_gives_the_settings_table_its_new_shape(app) -> None:
             "INSERT INTO app_setting VALUES ('sync_in_progress', '0', 'Flag');"
             "UPDATE db_metadata SET value = '8' WHERE key = 'schema_version';"
         )
-        migrate_db(Path(__file__).parent.parent / "database" / "migrations")
+        migrate_db(only_009)
         assert get_schema_version() == 9
         columns = [r[1] for r in db.execute("PRAGMA table_info(app_setting)")]
         assert columns == ["key", "value", "updated_at", "updated_by"]

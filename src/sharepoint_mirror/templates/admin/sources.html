@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block title %}Sources - Admin - SharePoint Mirror{% endblock %}
+{% block content %}
+<nav aria-label="breadcrumb">
+    <ul>
+        <li><a href="{{ url_for('admin.index') }}">Admin</a></li>
+        <li>Sources</li>
+    </ul>
+</nav>
+
+<h2>Sources</h2>
+<p><small>What the mirror copies documents from. Each sync reads every enabled source; one that fails is
+    shown here and the others go on. A source's key names it in Clara Ingest, where each source gets the
+    repositories its new documents go to (Admin &gt; Repositories there), so it cannot be changed.
+    Disabling a source removes its documents at the next sync.</small></p>
+
+<table>
+    <thead>
+        <tr><th>Source</th><th>Reads</th><th>Documents</th><th>Last sync</th><th></th></tr>
+    </thead>
+    <tbody>
+    {% for s in sources %}
+    <tr>
+        <td><strong>{{ s.name }}</strong> <code>{{ s.key }}</code><br>
+            <small>{{ kind_labels.get(s.kind, s.kind) }}{% if not s.enabled %} · <mark>disabled</mark>{% endif %}
+            {% if s.credential_id %} · signs in as {{ credential_names.get(s.credential_id, '?') }}{% endif %}</small></td>
+        <td><small>{{ describe(s) }}</small></td>
+        <td>{{ counts.get(s.id, 0) }}</td>
+        <td>{% if s.last_sync_at %}{{ s.last_sync_at|localdatetime }}{% else %}Never{% endif %}
+            {% if s.last_error %}<br><small class="flash-error">Failed: {{ s.last_error }}</small>{% endif %}</td>
+        <td class="source-actions">
+            <a href="{{ url_for('sources.edit', key=s.key) }}" role="button" class="outline">Edit</a>
+            {% if s.enabled %}
+            <form method="post" action="{{ url_for('sources.sync_now', key=s.key) }}">
+                <button type="submit" class="outline secondary">Sync now</button>
+            </form>
+            {% endif %}
+            {% if not counts.get(s.id) and not s.last_sync_at %}
+            <form method="post" action="{{ url_for('sources.delete', key=s.key) }}"
+                  onsubmit="return confirm('Delete {{ s.name }}?');">
+                <button type="submit" class="outline secondary">Delete</button>
+            </form>
+            {% endif %}
+        </td>
+    </tr>
+    {% else %}
+    <tr><td colspan="5">No sources yet.</td></tr>
+    {% endfor %}
+    </tbody>
+</table>
+<p>
+    {% for kind in kinds %}
+    <a href="{{ url_for('sources.create', kind=kind) }}" role="button" class="outline">Add a {{ kind_labels[kind]|lower }}</a>
+    {% endfor %}
+</p>
+
+<h3>Credentials</h3>
+<p><small>Entra app registrations SharePoint sources sign in with (application permission to read the
+    sites). Several sources can share one, so a new secret is entered once. A secret is never shown.</small></p>
+<table>
+    <thead><tr><th>Name</th><th>Tenant</th><th>Client id</th><th>Changed</th><th></th></tr></thead>
+    <tbody>
+    {% for c in credentials %}
+    <tr>
+        <td><strong>{{ c.name }}</strong></td>
+        <td><small><code>{{ c.tenant_id }}</code></small></td>
+        <td><small><code>{{ c.client_id }}</code></small></td>
+        <td><small>{{ c.updated_at|localdatetime }} by {{ c.updated_by }}</small></td>
+        <td class="source-actions">
+            <a href="{{ url_for('sources.credential', credential_id=c.id) }}" role="button" class="outline">Edit</a>
+            <form method="post" action="{{ url_for('sources.credential_delete', credential_id=c.id) }}"
+                  onsubmit="return confirm('Delete the credential {{ c.name }}?');">
+                <button type="submit" class="outline secondary">Delete</button>
+            </form>
+        </td>
+    </tr>
+    {% else %}
+    <tr><td colspan="5">No credentials yet.</td></tr>
+    {% endfor %}
+    </tbody>
+</table>
+<p><a href="{{ url_for('sources.credential') }}" role="button" class="outline">Add a credential</a></p>
+{% endblock %}

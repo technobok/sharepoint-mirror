@@ -89,8 +89,9 @@ class SyncRun:
         files_unchanged: int = 0,
         files_skipped: int = 0,
         bytes_downloaded: int = 0,
+        error_message: str | None = None,
     ) -> SyncRun:
-        """Mark sync run as completed."""
+        """Mark sync run as completed; ``error_message`` notes sources that failed in it."""
         now = datetime.now(UTC).isoformat()
 
         with transaction() as cursor:
@@ -104,7 +105,8 @@ class SyncRun:
                     files_removed = ?,
                     files_unchanged = ?,
                     files_skipped = ?,
-                    bytes_downloaded = ?
+                    bytes_downloaded = ?,
+                    error_message = ?
                 WHERE id = ?
                 """,
                 (
@@ -115,6 +117,7 @@ class SyncRun:
                     files_unchanged,
                     files_skipped,
                     bytes_downloaded,
+                    error_message,
                     self.id,
                 ),
             )

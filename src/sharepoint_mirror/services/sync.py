@@ -1,4 +1,9 @@
-"""Sync service for orchestrating SharePoint synchronization."""
+"""Sync: every enabled source's documents into the mirror.
+
+SyncRunner runs one sync over the enabled sources (or one of them), each in isolation: a
+source that fails is recorded on it and in the run, and the others go on. SyncService syncs
+one SharePoint source through Graph's delta feed.
+"""
 
 import logging
 from dataclasses import dataclass, field
@@ -15,10 +20,12 @@ from sharepoint_mirror.models import (
     Drive,
     FileBlob,
     Folder,
+    Source,
     SyncEvent,
     SyncRun,
 )
 from sharepoint_mirror.models.folder import join_path
+from sharepoint_mirror.models.source import KIND_SHAREPOINT
 from sharepoint_mirror.quickxorhash import quickxorhash
 from sharepoint_mirror.services.sharepoint import (
     DeltaTokenExpired,
@@ -46,34 +53,39 @@ class SyncStats:
     bytes_downloaded: int = 0
     errors: list[str] = field(default_factory=list)
 
+    def add(self, other: SyncStats) -> None:
+        self.added += other.added
+        self.modified += other.modified
+        self.removed += other.removed
+        self.unchanged += other.unchanged
+        self.skipped += other.skipped
+        self.bytes_downloaded += other.bytes_downloaded
+        self.errors.extend(other.errors)
+
 
 class SyncService:
-    """Orchestrates SharePoint document synchronization."""
+    """Syncs one SharePoint source: its site's libraries, through Graph's delta feed."""
 
     def __init__(
         self,
+        source: Source,
         sharepoint_client: SharePointClient | None = None,
         storage_service: StorageService | None = None,
     ):
-        """Initialize sync service."""
-        self.sharepoint = sharepoint_client or SharePointClient()
+        """A sync of ``source``, signed in with its credential unless a client is given."""
+        from sharepoint_mirror.services.sources import client_for
+
+        self.source = source
+        self.sharepoint = sharepoint_client or client_for(source)
         self.storage = storage_service or StorageService()
 
-        # Configuration
+        # The source's own filters, then the global limits (Admin > Settings)
+        self.include_extensions = self._parse_extensions(source.setting("include_extensions"))
+        self.exclude_extensions = self._parse_extensions(source.setting("exclude_extensions"))
+        self.include_paths = self._parse_include_paths(source.setting("include_paths"))
+        self.path_patterns = self._parse_path_patterns(source.setting("path_patterns"))
+        self.metadata_only = source.flag("metadata_only")
         self.max_file_size = current_app.config.get("SYNC_MAX_FILE_SIZE_MB", 100) * 1024 * 1024
-        self.include_extensions = self._parse_extensions(
-            current_app.config.get("SYNC_INCLUDE_EXTENSIONS", "")
-        )
-        self.exclude_extensions = self._parse_extensions(
-            current_app.config.get("SYNC_EXCLUDE_EXTENSIONS", "")
-        )
-        self.include_paths = self._parse_include_paths(
-            current_app.config.get("SYNC_INCLUDE_PATHS", "")
-        )
-        self.path_patterns = self._parse_path_patterns(
-            current_app.config.get("SYNC_PATH_PATTERNS", "")
-        )
-        self.metadata_only = current_app.config.get("SYNC_METADATA_ONLY", False)
         self.verify_quickxor = current_app.config.get("SYNC_VERIFY_QUICKXOR_HASH", False)
         self.exclude_metadata_fields = self._parse_exclude_metadata_fields(
             current_app.config.get("SYNC_EXCLUDE_METADATA_FIELDS", "")
@@ -219,85 +231,41 @@ class SyncService:
 
         return True, ""
 
-    def run_sync(
+    def sync_source(
         self,
+        sync_run: SyncRun,
         full_sync: bool = False,
         dry_run: bool = False,
         library_name: str | None = None,
-    ) -> SyncRun:
-        """
-        Run a sync operation.
+    ) -> SyncStats:
+        """Sync this source's libraries (``library_name``, else its own setting, else all)."""
+        stats = SyncStats()
+        library_name = library_name or self.source.setting("library")
+        if library_name:
+            drive = self.sharepoint.get_drive_by_name(library_name)
+            if not drive:
+                raise ValueError(f"Document library not found: {library_name}")
+            drives = [drive]
+        else:
+            drives = self.sharepoint.get_drives()
 
-        Args:
-            full_sync: If True, ignore delta tokens and sync everything
-            dry_run: If True, don't make any changes, just report what would happen
-            library_name: Specific library to sync (None = all libraries)
-        """
-        # Check if sync is already in progress
-        if SyncRun.is_sync_in_progress():
-            raise RuntimeError("A sync is already in progress")
+        for drive in drives:
+            owner = Drive.get_by_id(drive.id)
+            if owner is not None and owner.source_id not in (None, self.source.id):
+                raise ValueError(
+                    f"Library {drive.name} belongs to another source; a library can be "
+                    "mirrored by one source only."
+                )
 
-        # Create sync run record
-        sync_run = SyncRun.create(is_full_sync=full_sync)
-
-        try:
-            stats = SyncStats()
-
-            # Clear delta tokens if full sync
-            if full_sync:
-                DeltaToken.delete_all()
-                logger.info("Full sync requested, cleared all delta tokens")
-
-            # Get drives to sync
-            library_name = library_name or current_app.config.get("SHAREPOINT_LIBRARY_NAME", "")
-            if library_name:
-                drive = self.sharepoint.get_drive_by_name(library_name)
-                if not drive:
-                    raise ValueError(f"Document library not found: {library_name}")
-                drives = [drive]
-            else:
-                drives = self.sharepoint.get_drives()
-
-            logger.info(f"Syncing {len(drives)} drive(s)")
-
-            # Process each drive
+        if full_sync and not dry_run:
             for drive in drives:
-                drive_stats = self._sync_drive(
-                    drive=drive,
-                    sync_run=sync_run,
-                    dry_run=dry_run,
-                )
-                stats.added += drive_stats.added
-                stats.modified += drive_stats.modified
-                stats.removed += drive_stats.removed
-                stats.unchanged += drive_stats.unchanged
-                stats.skipped += drive_stats.skipped
-                stats.bytes_downloaded += drive_stats.bytes_downloaded
-                stats.errors.extend(drive_stats.errors)
+                DeltaToken.delete_by_drive_id(drive.id)
 
-            # Complete sync run
-            if not dry_run:
-                sync_run = sync_run.complete(
-                    files_added=stats.added,
-                    files_modified=stats.modified,
-                    files_removed=stats.removed,
-                    files_unchanged=stats.unchanged,
-                    files_skipped=stats.skipped,
-                    bytes_downloaded=stats.bytes_downloaded,
-                )
-
-            logger.info(
-                f"Sync completed: added={stats.added}, modified={stats.modified}, "
-                f"removed={stats.removed}, unchanged={stats.unchanged}, skipped={stats.skipped}"
-            )
-
-            return sync_run
-
-        except Exception as e:
-            logger.error(f"Sync failed: {e}")
-            if not dry_run:
-                sync_run.fail(str(e))
-            raise
+        logger.info(f"Syncing {self.source.key}: {len(drives)} drive(s)")
+        for drive in drives:
+            drive_stats = self._sync_drive(drive=drive, sync_run=sync_run, dry_run=dry_run)
+            stats.add(drive_stats)
+        return stats
 
     def _sync_drive(
         self,
@@ -312,7 +280,7 @@ class SyncService:
         logger.info(f"Syncing drive: {drive.name} ({drive_id})")
 
         if not dry_run:
-            Drive.upsert(drive_id, drive.name, drive.web_url)
+            Drive.upsert(drive_id, drive.name, drive.web_url, self.source.id)
 
         # Get delta token
         delta_token = DeltaToken.get_by_drive_id(drive_id)
@@ -920,85 +888,207 @@ class SyncService:
         self._sync_metadata(existing.id, existing.sharepoint_drive_id, item.id)
         stats.added += 1
 
-    def run_metadata_refresh(self) -> SyncRun:
-        """Refresh metadata for all non-deleted documents.
+    def refresh_documents(self, docs: list[Document], sync_run: SyncRun) -> tuple[int, int, int]:
+        """Refresh the SharePoint fields of this source's ``docs``; returns (modified,
+        removed, errors).
 
-        Creates a SyncRun with sync_type='metadata', fetches listItem.fields
-        for each document, and returns the completed run.
-
-        This pass doubles as the authoritative deletion check: it already calls
-        Graph once per live document, so a 404 means the item no longer exists
-        and the document is soft-deleted. It is the backstop for deletions the
-        delta feed missed (expired token, downtime). Documents in a drive that
-        is itself unreachable are skipped rather than deleted.
+        This pass doubles as the authoritative deletion check: it already calls Graph once
+        per live document, so a 404 means the item no longer exists and the document is
+        soft-deleted. It is the backstop for deletions the delta feed missed (expired token,
+        downtime). Documents in a drive that is itself unreachable are skipped rather than
+        deleted.
         """
-        docs = Document.get_all(include_deleted=False)
+        errors = 0
+        removed = 0
+        modified = 0
+        drive_ok: dict[str, bool] = {}
 
-        sync_run = SyncRun.create(sync_type="metadata")
-        sync_run.increment_counts(unchanged=len(docs))
-
-        try:
-            errors = 0
-            removed = 0
-            modified = 0
-            drive_ok: dict[str, bool] = {}
-
-            for doc in docs:
-                drive_id = doc.sharepoint_drive_id
-                if drive_id not in drive_ok:
-                    drive_ok[drive_id] = self.sharepoint.drive_exists(drive_id)
-                    if not drive_ok[drive_id]:
-                        logger.error(
-                            "Drive %s is unreachable; skipping its documents instead of "
-                            "treating them as deleted",
-                            drive_id,
-                        )
+        for doc in docs:
+            drive_id = doc.sharepoint_drive_id
+            if drive_id not in drive_ok:
+                drive_ok[drive_id] = self.sharepoint.drive_exists(drive_id)
                 if not drive_ok[drive_id]:
-                    errors += 1
-                    sync_run.increment_counts(skipped=1)
+                    logger.error(
+                        "Drive %s is unreachable; skipping its documents instead of "
+                        "treating them as deleted",
+                        drive_id,
+                    )
+            if not drive_ok[drive_id]:
+                errors += 1
+                sync_run.increment_counts(skipped=1)
+                continue
+
+            try:
+                self._sync_metadata(doc.id, drive_id, doc.sharepoint_item_id, raise_missing=True)
+                modified += 1
+                sync_run.increment_counts(modified=1)
+            except ItemNotFound:
+                logger.info("Removing (no longer in SharePoint): %s", doc.path)
+                self._remove_document(doc, sync_run)
+                removed += 1
+                sync_run.increment_counts(removed=1)
+            except Exception as e:
+                errors += 1
+                sync_run.increment_counts(skipped=1)
+                logger.warning("Metadata refresh failed for %s: %s", doc.name, e)
+
+        if removed:
+            logger.info("Metadata refresh soft-deleted %d missing document(s)", removed)
+        return modified, removed, errors
+
+
+def remove_disabled_source(source: Source, sync_run: SyncRun) -> int:
+    """Soft-delete a disabled source's live documents (their blobs go after the purge window);
+    returns how many. Its delta tokens go too, so enabling it again reads everything afresh
+    and restores what is still there."""
+    drives = set(source.drive_ids())
+    removed = 0
+    for doc in Document.get_all(include_deleted=False):
+        if doc.sharepoint_drive_id not in drives:
+            continue
+        logger.info("Removing (source %s disabled): %s", source.key, doc.path)
+        doc.soft_delete()
+        SyncEvent.create(
+            sync_run_id=sync_run.id,
+            event_type="remove",
+            sharepoint_item_id=doc.sharepoint_item_id,
+            name=doc.name,
+            path=doc.path,
+            document_id=doc.id,
+            file_size=doc.file_size,
+            file_blob_id=doc.file_blob_id,
+        )
+        removed += 1
+    for drive_id in drives:
+        DeltaToken.delete_by_drive_id(drive_id)
+    return removed
+
+
+def connector_for(source: Source, storage: StorageService):
+    """The sync for a source of its kind."""
+    if source.kind == KIND_SHAREPOINT:
+        return SyncService(source, storage_service=storage)
+    raise ValueError(f"No connector for {source.kind} sources")
+
+
+class SyncRunner:
+    """One sync over the enabled sources (or one of them), each in isolation."""
+
+    def __init__(self, connector=None, storage_service: StorageService | None = None):
+        """``connector(source, storage)`` builds a source's sync (tests pass fakes)."""
+        self.storage = storage_service or StorageService()
+        self.connector = connector or connector_for
+
+    def run_sync(
+        self,
+        full_sync: bool = False,
+        dry_run: bool = False,
+        source_key: str | None = None,
+        library_name: str | None = None,
+    ) -> SyncRun:
+        """Sync every enabled source, or only ``source_key``.
+
+        A source that fails is recorded on the source and named in the run's error; the
+        run fails only when every source did. A disabled source's documents are removed.
+        """
+        if SyncRun.is_sync_in_progress():
+            raise RuntimeError("A sync is already in progress")
+
+        if source_key is not None:
+            only = Source.get_by_key(source_key)
+            if only is None:
+                raise ValueError(f"No source {source_key}")
+            sources = [only]
+        else:
+            sources = Source.get_all()
+
+        sync_run = SyncRun.create(is_full_sync=full_sync)
+        stats = SyncStats()
+        failures: list[str] = []
+        synced = 0
+        try:
+            for source in sources:
+                if not source.enabled:
+                    if not dry_run:
+                        stats.removed += remove_disabled_source(source, sync_run)
                     continue
-
                 try:
-                    self._sync_metadata(
-                        doc.id, drive_id, doc.sharepoint_item_id, raise_missing=True
+                    stats.add(
+                        self.connector(source, self.storage).sync_source(
+                            sync_run,
+                            full_sync=full_sync,
+                            dry_run=dry_run,
+                            library_name=library_name,
+                        )
                     )
-                    modified += 1
-                    sync_run.increment_counts(modified=1)
-                except ItemNotFound:
-                    logger.info("Removing (no longer in SharePoint): %s", doc.path)
-                    doc.soft_delete()
-                    SyncEvent.create(
-                        sync_run_id=sync_run.id,
-                        event_type="remove",
-                        sharepoint_item_id=doc.sharepoint_item_id,
-                        name=doc.name,
-                        path=doc.path,
-                        document_id=doc.id,
-                        file_size=doc.file_size,
-                        file_blob_id=doc.file_blob_id,
-                    )
-                    removed += 1
-                    sync_run.increment_counts(removed=1)
                 except Exception as e:
-                    errors += 1
-                    sync_run.increment_counts(skipped=1)
-                    logger.warning("Metadata refresh failed for %s: %s", doc.name, e)
+                    logger.exception("Sync of source %s failed", source.key)
+                    failures.append(f"{source.name}: {e}")
+                    if not dry_run:
+                        source.record_sync(str(e))
+                    continue
+                synced += 1
+                if not dry_run:
+                    source.record_sync(None)
 
-            if removed:
-                logger.info("Metadata refresh soft-deleted %d missing document(s)", removed)
+            if dry_run:
+                return sync_run
+            if failures and not synced:
+                return sync_run.fail("; ".join(failures))
+            sync_run = sync_run.complete(
+                files_added=stats.added,
+                files_modified=stats.modified,
+                files_removed=stats.removed,
+                files_unchanged=stats.unchanged,
+                files_skipped=stats.skipped,
+                bytes_downloaded=stats.bytes_downloaded,
+                error_message="; ".join(failures) or None,
+            )
+            logger.info(
+                f"Sync completed: added={stats.added}, modified={stats.modified}, "
+                f"removed={stats.removed}, unchanged={stats.unchanged}, skipped={stats.skipped}"
+            )
+            return sync_run
+        except Exception as e:
+            logger.error(f"Sync failed: {e}")
+            if not dry_run:
+                sync_run.fail(str(e))
+            raise
 
-            # complete() overwrites the counters, so pass the tallies gathered
-            # here rather than the stale values on this instance.
+    def run_metadata_refresh(self) -> SyncRun:
+        """Refresh the SharePoint fields of every live document of the enabled SharePoint
+        sources (and remove those SharePoint no longer has)."""
+        sync_run = SyncRun.create(sync_type="metadata")
+        try:
+            modified = removed = errors = total = 0
+            for source in Source.get_all(enabled_only=True):
+                if source.kind != KIND_SHAREPOINT:
+                    continue
+                drives = set(source.drive_ids())
+                docs = [
+                    d
+                    for d in Document.get_all(include_deleted=False)
+                    if d.sharepoint_drive_id in drives
+                ]
+                total += len(docs)
+                sync_run.increment_counts(unchanged=len(docs))
+                try:
+                    m, r, e = self.connector(source, self.storage).refresh_documents(docs, sync_run)
+                except Exception:
+                    logger.exception("Metadata refresh of source %s failed", source.key)
+                    errors += len(docs)
+                    continue
+                modified, removed, errors = modified + m, removed + r, errors + e
+            # complete() overwrites the counters, so pass the tallies gathered here.
             sync_run = sync_run.complete(
                 files_modified=modified,
                 files_removed=removed,
                 files_skipped=errors,
-                files_unchanged=len(docs),
+                files_unchanged=total,
             )
         except Exception as e:
             logger.exception("Metadata refresh failed")
             sync_run.fail(str(e))
-
         return sync_run
 
     def get_status(self) -> dict:
