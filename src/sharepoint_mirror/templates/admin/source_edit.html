@@ -24,7 +24,8 @@
     </label>
     <label>
         <input type="checkbox" name="enabled" value="1" {% if form.get('enabled') %}checked{% endif %}>
-        Enabled <small>(a disabled source's documents are removed at the next sync)</small>
+        Enabled
+        <small>A disabled source's documents are removed at the next sync.</small>
     </label>
 
     {% if kind == 'sharepoint' %}
@@ -74,7 +75,8 @@
     {% if kind == 'sharepoint' %}
     <label>
         <input type="checkbox" name="metadata_only" value="1" {% if form.get('metadata_only') %}checked{% endif %}>
-        Metadata only <small>(record documents without downloading them: to explore a site before setting its filters)</small>
+        Metadata only
+        <small>Records documents without downloading them, to explore a site before setting its filters.</small>
     </label>
     {% endif %}
 

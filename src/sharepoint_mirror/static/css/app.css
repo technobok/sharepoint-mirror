@@ -517,6 +517,9 @@ header nav .brand { white-space: nowrap; }
 .settings-form label { margin-bottom: 1rem; }
 .settings-form .setting-key { font-family: var(--pico-font-family-monospace); font-weight: 600; }
 .settings-form .setting-changed { color: var(--pico-muted-color); }
+/* Pico pulls help text up to sit under a full-width input; a checkbox sits on the text line,
+   so the pulled-up text would overlap it */
+.settings-form input[type="checkbox"] + small { margin-top: 0.25rem; }
 
 /* Admin > Sources */
 .source-actions form { display: inline; margin: 0; }
