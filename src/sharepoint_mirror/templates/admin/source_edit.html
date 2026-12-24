@@ -53,6 +53,13 @@
     </label>
     {% endif %}
 
+    {% if kind == 'folder' %}
+    <label><span class="setting-key">Folder</span>
+        <input type="text" name="folder" value="{{ form.get('folder', '') }}" required placeholder="hi-qms">
+        <small>A directory under the sources root, <code>{{ sources_root }}</code>. A <code>manifest.json</code> at its top gives each file its link on the original site.</small>
+    </label>
+    {% endif %}
+
     <label><span class="setting-key">Path patterns</span>
         <textarea name="path_patterns" rows="3" placeholder="*.pdf&#10;!**/drafts/**">{{ form.get('path_patterns', '') }}</textarea>
         <small>Glob patterns, one per line, first match wins; <code>!</code> excludes. With any include pattern, unmatched files are left out.</small>

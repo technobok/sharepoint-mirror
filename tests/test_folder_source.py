@@ -193,6 +193,30 @@ def test_the_folder_must_stay_under_the_root(app, root):
         assert svc.clean_folder("/etc") == "etc"  # a leading slash still means under the root
 
 
+@pytest.mark.parametrize(
+    ("kind", "keys"),
+    [(KIND_FOLDER, svc.FOLDER_TEXT_KEYS), ("sharepoint", svc.SHAREPOINT_TEXT_KEYS)],
+)
+def test_the_form_has_a_field_for_every_setting(app, root, signed_in, kind, keys):
+    from .conftest import FakeUser
+
+    signed_in["user"] = FakeUser("ada", ["clara-admin"])
+    page = app.test_client().get(f"/admin/sources/new/{kind}").get_data(as_text=True)
+    for key in ("key", "name", "enabled", *keys):
+        assert f'name="{key}"' in page, key
+
+
+def test_a_folder_source_s_edit_form_shows_its_folder(app, root, signed_in):
+    from .conftest import FakeUser
+
+    signed_in["user"] = FakeUser("ada", ["clara-admin"])
+    with app.app_context():
+        qms()
+    page = app.test_client().get("/admin/sources/hi-qms/edit").get_data(as_text=True)
+    assert 'name="folder" value="hi-qms"' in page
+    assert str(root.parent) in page  # the sources root, where the folder is looked for
+
+
 def test_adding_a_folder_source_on_the_page(app, root, signed_in):
     from .conftest import FakeUser
 

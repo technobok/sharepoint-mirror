@@ -98,6 +98,7 @@ def create(kind: str) -> str | Response:
         kind_label=KIND_LABELS[kind],
         form=form,
         credentials=Credential.get_all(),
+        sources_root=svc.sources_root(),
     )
 
 
@@ -141,6 +142,7 @@ def edit(key: str) -> str | Response:
         kind_label=KIND_LABELS.get(source.kind, source.kind),
         form=form,
         credentials=Credential.get_all(),
+        sources_root=svc.sources_root(),
     )
 
 
